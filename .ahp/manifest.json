@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.4.0",
+  "protocol": "AHP+",
+  "protocol_version": "1.4.0",
+  "cli_version_created": "1.4.2",
+  "instance_id": "75e246db-5ce1-4fbf-a9ee-407e9b5d3f07",
+  "project_id": "clasificacionclientesnehu",
+  "owner": "user",
+  "root": ".ahp",
+  "created_at": "2026-12-04T14:37:04.971Z",
+  "certainty_levels": [
+    "VERIFIED",
+    "USER_CONFIRMED",
+    "INFERRED",
+    "UNVERIFIED",
+    "STALE",
+    "CONFLICTED"
+  ],
+  "governance": {
+    "source_of_truth": "git",
+    "state_scope": "one-instance-per-git-repository",
+    "network_mutations": "never",
+    "external_actions_require_authority": true
+  }
+}

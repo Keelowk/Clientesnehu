@@ -1,0 +1,12 @@
+# AHP+:BEGIN
+!.ahp/
+!.ahp/**
+.ahp/cache/
+.ahp/tmp/
+# AHP+:END
+
+# Local dependencies and private customer data
+node_modules/
+*.xlsx
+*.xls
+*.csv

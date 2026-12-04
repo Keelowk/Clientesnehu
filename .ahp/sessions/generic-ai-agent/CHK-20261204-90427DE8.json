@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.4.0",
+  "id": "CHK-20261204-90427DE8",
+  "kind": "checkpoint",
+  "session_id": "generic-ai-agent",
+  "project_id": "clasificacionclientesnehu",
+  "summary": "Preparé la revisión para publicar el proyecto estático en el repositorio privado indicado; el Excel y dependencias locales están excluidos.",
+  "objective": "Establish verified project context",
+  "next_action": "Configurar autor Git si existe una identidad disponible, crear primer commit, subir a origin y revisar opciones de GitHub Pages sin exponer el Excel.",
+  "files": [],
+  "validations": [],
+  "blockers": [],
+  "actor": {
+    "name": "AI agent",
+    "platform": "unknown",
+    "model": "unknown"
+  },
+  "git": {
+    "branch": "main",
+    "commit": null,
+    "tree": null,
+    "working_tree": "DIRTY",
+    "changed_files": [
+      {
+        "code": "??",
+        "path": ".agents/skills/ahp/SKILL.md"
+      },
+      {
+        "code": "??",
+        "path": ".agents/skills/ahp/agents/openai.yaml"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/INDEX.md"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/README.md"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/identities/devices/DEV-20261204-9999AC7A.json"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/manifest.json"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/state/project.json"
+      },
+      {
+        "code": "??",
+        "path": ".codex/config.toml"
+      },
+      {
+        "code": "??",
+        "path": ".gitignore"
+      },
+      {
+        "code": "??",
+        "path": ".opencode/commands/ahp.md"
+      },
+      {
+        "code": "??",
+        "path": "AGENTS.md"
+      },
+      {
+        "code": "??",
+        "path": "AHP_INSTRUCTIONS.md"
+      },
+      {
+        "code": "??",
+        "path": "app.js"
+      },
+      {
+        "code": "??",
+        "path": "index.html"
+      },
+      {
+        "code": "??",
+        "path": "package-lock.json"
+      },
+      {
+        "code": "??",
+        "path": "package.json"
+      },
+      {
+        "code": "??",
+        "path": "styles.css"
+      }
+    ],
+    "working_tree_digest": "e4e6708c6028f034cc67b7effaf90ae1f5c8661af30ca43c307663f18d2d0ed1",
+    "project_working_tree": "DIRTY",
+    "project_changed_files": [
+      {
+        "code": "??",
+        "path": ".agents/skills/ahp/SKILL.md"
+      },
+      {
+        "code": "??",
+        "path": ".agents/skills/ahp/agents/openai.yaml"
+      },
+      {
+        "code": "??",
+        "path": ".codex/config.toml"
+      },
+      {
+        "code": "??",
+        "path": ".gitignore"
+      },
+      {
+        "code": "??",
+        "path": ".opencode/commands/ahp.md"
+      },
+      {
+        "code": "??",
+        "path": "AGENTS.md"
+      },
+      {
+        "code": "??",
+        "path": "AHP_INSTRUCTIONS.md"
+      },
+      {
+        "code": "??",
+        "path": "app.js"
+      },
+      {
+        "code": "??",
+        "path": "index.html"
+      },
+      {
+        "code": "??",
+        "path": "package-lock.json"
+      },
+      {
+        "code": "??",
+        "path": "package.json"
+      },
+      {
+        "code": "??",
+        "path": "styles.css"
+      }
+    ],
+    "project_working_tree_digest": "cb6d4b4ca346cb30bfc9f21e6fbbd2f9e29e409595d79c42291db968c898e3a8",
+    "ahp_state_working_tree": "DIRTY",
+    "ahp_state_changed_files": [
+      {
+        "code": "??",
+        "path": ".ahp/INDEX.md"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/README.md"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/identities/devices/DEV-20261204-9999AC7A.json"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/manifest.json"
+      },
+      {
+        "code": "??",
+        "path": ".ahp/state/project.json"
+      }
+    ],
+    "upstream": null,
+    "ahead": null,
+    "behind": null
+  },
+  "created_at": "2026-12-04T15:54:53.097Z",
+  "integrity": {
+    "algorithm": "sha256",
+    "canonicalization": "ahp-canonical-json-v1",
+    "digest": "2d4e769f3db88c7d9a3da703d87bec1068d221165ebe3d6b64651fcf1cac577a"
+  }
+}

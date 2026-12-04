@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2f3f6">
+  <title>Clientes · Mapa Giga</title>
+  <meta name="description" content="Clasificación de clientes: céntricos sin compra en septiembre y octubre, más de 10 paquetes y seguimiento de compras de noviembre.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="phone" id="phone">
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">N</div>
+        <div>
+          <p class="eyebrow" id="eyebrow">Cartera · Giga</p>
+          <h1>Clientes</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="uploadBtn" type="button" aria-label="Cargar Excel" title="Cargar Excel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>
+        </button>
+        <button class="icon-btn" id="menuBtn" type="button" aria-label="Más opciones" title="Más opciones">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section id="loadingState" class="loading" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p>Leyendo la base de clientes…</p>
+      </section>
+
+      <section id="emptyState" class="empty" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        </div>
+        <h2>Carga tu base de clientes</h2>
+        <p>Sube el Excel de <strong>MAPA GIGA</strong>. Se procesa en tu teléfono y no se envía a ningún servidor.</p>
+        <div class="empty-actions">
+          <button class="btn-lg primary" id="emptyUploadBtn" type="button">Elegir Excel</button>
+          <button class="btn-lg ghost" id="demoBtn" type="button">Ver con datos de ejemplo</button>
+        </div>
+        <p class="empty-hint">También puedes arrastrar el archivo aquí.</p>
+      </section>
+
+      <div id="dataView" hidden>
+        <section class="stats" id="stats" aria-label="Resumen de cartera"></section>
+
+        <div class="focus-note">
+          <span class="focus-dot" aria-hidden="true"></span>
+          <p><strong>Enfoque:</strong> céntricos, sin compra en sep–oct y más de 10 paquetes.</p>
+        </div>
+
+        <div class="search">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+          </span>
+          <input id="searchInput" type="search" placeholder="Buscar cliente, zona o barrio" autocomplete="off" enterkeyhint="search" aria-label="Buscar cliente">
+          <button class="clear" id="clearSearch" type="button" hidden aria-label="Limpiar búsqueda">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+
+        <div class="chips" id="chips" role="tablist" aria-label="Filtros"></div>
+
+        <div class="list-head">
+          <p id="resultCount">0 clientes</p>
+          <button id="sortBtn" class="sort-btn" type="button">Prioridad <span class="caret" aria-hidden="true">▾</span></button>
+        </div>
+
+        <div id="notice"></div>
+        <section id="clientList" class="client-list" aria-live="polite"></section>
+
+        <div id="filterEmpty" class="filter-empty" hidden>
+          <p id="filterEmptyText">No hay clientes en este filtro.</p>
+          <button class="btn-lg ghost" id="showAllBtn" type="button">Ver todos</button>
+        </div>
+      </div>
+    </main>
+    <div class="safe-bottom"></div>
+  </div>
+
+  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden>
+
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div id="sheetContent"></div>
+    </div>
+  </div>
+
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="drop-card">
+      <strong>Suelta el Excel aquí</strong>
+      <span>Se procesa localmente en tu dispositivo.</span>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
