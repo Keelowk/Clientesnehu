@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = (selector) => document.querySelector(selector);
-  const state = { clients: [], source: '', filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false };
+  const state = { clients: [], source: '', headers: [], filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false };
   const MAP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
   const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
   const normalize = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -58,6 +58,7 @@
       name: ['cliente', 'nombre cliente', 'nombre', 'razon social', 'client'],
       zone: ['zona', 'barrio', 'sector', 'ubicacion', 'direccion', 'dirección'],
       packages: ['paquetes', 'volumen', 'cantidad paquetes', 'total paquetes', 'compras paquetes', 'piezas'],
+      unitPrice: ['p u', 'p.u.', 'precio unitario', 'precio por unidad', 'precio paquete', 'precio por paquete'],
       lat: ['latitud', 'latitude', 'lat'],
       lng: ['longitud', 'longitude', 'lon', 'lng'],
       sep: ['septiembre', 'setiembre', 'sep', 'sept'],
@@ -85,6 +86,17 @@
     return /\b(si|true|compr|venta|pedido|factur|x)\b/.test(text);
   }
 
+  function monthValue(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = parseNumber(value);
+    return number !== null ? number : hasPurchase(value);
+  }
+
+  function displayMonth(value) {
+    if (value === null || value === undefined) return '—';
+    return typeof value === 'boolean' ? (value ? 'Sí' : 'No') : displayValue(value);
+  }
+
   function isCentral(zone) {
     return /\b(centro|centrica|centrico|zona central|casco urbano|downtown)\b/.test(normalize(zone));
   }
@@ -100,14 +112,16 @@
     const name = String(row[columns.name] ?? '').trim();
     const zone = columns.zone >= 0 ? String(row[columns.zone] ?? '').trim() : '';
     const packages = columns.packages >= 0 ? parseNumber(row[columns.packages]) : null;
-    const sep = columns.sep >= 0 && hasPurchase(row[columns.sep]);
-    const oct = columns.oct >= 0 && hasPurchase(row[columns.oct]);
-    const nov = columns.nov >= 0 && hasPurchase(row[columns.nov]);
+    const sep = columns.sep >= 0 ? monthValue(row[columns.sep]) : null;
+    const oct = columns.oct >= 0 ? monthValue(row[columns.oct]) : null;
+    const nov = columns.nov >= 0 ? monthValue(row[columns.nov]) : null;
+    const unitPrice = columns.unitPrice >= 0 ? parseNumber(row[columns.unitPrice]) : null;
     return {
       id: `${index}-${name}`,
       name: name || `Cliente ${index + 1}`,
       zone,
       packages,
+      unitPrice,
       sep,
       oct,
       nov,
@@ -127,6 +141,37 @@
   }
 
   function displayValue(value) { return value === null || value === undefined ? '—' : Number(value).toLocaleString('es'); }
+
+  function saveRecovery() {
+    if (!state.source || state.demo) return;
+    const saved = Object.fromEntries(state.clients.map((client) => [client.id, {
+      visited: Boolean(client.visited), recovered: Boolean(client.recovered), pending: client.pending ?? '', saleQuantity: client.saleQuantity ?? '', currentPrice: client.currentPrice ?? ''
+    }]));
+    try { localStorage.setItem(`clientes-nehu-recuperacion:${state.source}`, JSON.stringify(saved)); }
+    catch { toast('No se pudieron guardar los cambios en este navegador.'); }
+  }
+
+  function restoreRecovery(clients, source) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(`clientes-nehu-recuperacion:${source}`) || '{}');
+      clients.forEach((client) => Object.assign(client, saved[client.id] || {}));
+    } catch { /* Si los datos guardados no se pueden leer, se inicia sin cambios. */ }
+  }
+
+  function exportWorkbook() {
+    if (!state.clients.length || !window.XLSX) return toast('Carga una base de Excel antes de descargar.');
+    const headers = [...state.headers, 'Visitado', 'Recuperado', 'Pendientes', 'Cantidad a vender', 'Precio actual'];
+    const rows = state.clients.map((client) => [
+      ...state.headers.map((_, index) => client.raw[index] ?? ''),
+      client.visited ? 'Sí' : 'No', client.recovered ? 'Sí' : 'No', client.pending ?? '', client.saleQuantity ?? '', client.currentPrice ?? ''
+    ]);
+    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, 'Clientes');
+    const filename = (state.source.replace(/\.(xlsx|xls|csv)$/i, '') || 'clientes') + '-actualizado.xlsx';
+    XLSX.writeFile(workbook, filename);
+    toast('Excel actualizado descargado');
+  }
 
   function renderStats() {
     const count = {
@@ -158,7 +203,7 @@
     if (client.central) tags.push('<span class="tag blue">Zona céntrica</span>');
     else if (client.zone) tags.push(`<span class="tag gray">${escapeHTML(client.zone)}</span>`);
     if (client.priority) tags.push('<span class="tag coral">Prioridad</span>');
-    if (client.sep || client.oct) tags.push(`<span class="tag gray">Compró en ${[client.sep ? 'sep.' : '', client.oct ? 'oct.' : ''].filter(Boolean).join(' y ')}</span>`);
+    if (hasPurchase(client.sep) || hasPurchase(client.oct)) tags.push(`<span class="tag gray">Compró en ${[hasPurchase(client.sep) ? 'sep.' : '', hasPurchase(client.oct) ? 'oct.' : ''].filter(Boolean).join(' y ')}</span>`);
     else tags.push('<span class="tag coral">Sin compra sep–oct</span>');
     if (client.nov) tags.push('<span class="tag teal">Seguimiento · noviembre</span>');
     if (client.missing) tags.push('<span class="tag amber">Revisar datos</span>');
@@ -167,7 +212,14 @@
     return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''}" data-search="${escapeHTML(searchable)}">
       <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML(client.zone || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
       <div class="tags">${tags.join('')}</div>
-      <div class="card-meta"><span>Sep ${client.sep ? 'sí' : 'no'} · Oct ${client.oct ? 'sí' : 'no'}</span><span class="${client.nov ? 'warn' : ''}">${client.nov ? 'Compró en nov.' : 'Sin compra en nov.'}</span></div>
+      <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonth(client.sep)}</strong></div><div><span>Octubre</span><strong>${displayMonth(client.oct)}</strong></div><div><span>Noviembre</span><strong>${displayMonth(client.nov)}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
+      <div class="recovery-panel">
+        <label class="visit-check"><input type="checkbox" data-visited="${escapeHTML(client.id)}" ${client.visited ? 'checked' : ''}> Visitado</label>
+        <label class="recovered-check"><input type="checkbox" data-recovered="${escapeHTML(client.id)}" ${client.recovered ? 'checked' : ''}> Recuperado</label>
+        <label class="pending-field">Pendientes<textarea data-pending="${escapeHTML(client.id)}" rows="2" placeholder="Anota qué falta o cuándo volver">${escapeHTML(client.pending ?? '')}</textarea></label>
+        <label>Cantidad a vender<input type="number" min="0" step="any" data-sale-quantity="${escapeHTML(client.id)}" value="${escapeHTML(client.saleQuantity ?? '')}" placeholder="Cantidad"></label>
+        <label>Precio actual<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
+      </div>
       <div class="card-actions"><a class="btn primary ${mapHref ? '' : 'disabled'}" ${mapHref ? `href="${mapHref}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true" tabindex="-1"'}>${MAP_ICON}<span>${mapHref ? 'Abrir en Maps' : 'Sin coordenadas'}</span></a><button class="btn copy" type="button" data-copy="${escapeHTML(mapHref)}" ${mapHref ? '' : 'disabled'} aria-label="Copiar enlace de Google Maps" title="Copiar enlace">${COPY_ICON}</button></div>
     </article>`;
   }
@@ -204,7 +256,7 @@
 
   function showMapping(headers, rows, detected, filename) {
     const fields = [
-      ['name', 'Nombre del cliente', true], ['zone', 'Zona / barrio / sector', false], ['packages', 'Cantidad de paquetes', false],
+      ['name', 'Nombre del cliente', true], ['zone', 'Zona / barrio / sector', false], ['packages', 'Cantidad total de paquetes', false], ['unitPrice', 'Precio P.U.', false],
       ['sep', 'Compras en septiembre', false], ['oct', 'Compras en octubre', false], ['nov', 'Compras en noviembre', false], ['lat', 'Latitud', false], ['lng', 'Longitud', false]
     ];
     const options = headers.map((header, index) => `<option value="${index}">${escapeHTML(header || `Columna ${index + 1}`)}</option>`).join('');
@@ -218,11 +270,13 @@
       if (columns.name < 0) return toast('Selecciona la columna del nombre.');
       state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
       state.source = filename;
+      state.headers = headers;
       state.demo = false;
       state.filter = 'priority';
       closeSheet();
       if (!state.clients.length) { setView('empty'); return toast('No se encontraron filas de clientes.'); }
       classify(state.clients);
+      restoreRecovery(state.clients, filename);
       $('#eyebrow').textContent = `Base · ${filename}`;
       render();
       toast(`${state.clients.length} clientes cargados`);
@@ -251,14 +305,15 @@
 
   function demoData() {
     const examples = [
-      { name: 'Comercial Central', zone: 'Zona céntrica · Centro', packages: 18, sep: false, oct: false, nov: false, central: true, coords: { lat: 19.4326, lng: -99.1332 }, priority: true, volumeFlag: true, followup: false },
-      { name: 'Abarrotes La Esquina', zone: 'Centro', packages: 12, sep: false, oct: false, nov: true, central: true, coords: { lat: 19.4351, lng: -99.141 }, priority: true, volumeFlag: true, followup: true },
-      { name: 'Mini Súper del Parque', zone: 'Colonia Norte', packages: 24, sep: true, oct: false, nov: true, central: false, coords: { lat: 19.44, lng: -99.13 }, priority: false, volumeFlag: true, followup: true },
-      { name: 'Tienda El Roble', zone: 'Barrio San Miguel', packages: 8, sep: false, oct: false, nov: false, central: false, coords: null, priority: false, volumeFlag: false, followup: false },
-      { name: 'Mercado Central 2', zone: 'Centro histórico', packages: 15, sep: false, oct: false, nov: false, central: true, coords: { lat: 19.427, lng: -99.127 }, priority: true, volumeFlag: true, followup: false }
+      { name: 'Comercial Central', zone: 'Zona céntrica · Centro', packages: 18, unitPrice: 25, sep: 4, oct: 0, nov: 0, central: true, coords: { lat: 19.4326, lng: -99.1332 }, priority: true, volumeFlag: true, followup: false },
+      { name: 'Abarrotes La Esquina', zone: 'Centro', packages: 12, unitPrice: 25, sep: 0, oct: 3, nov: 2, central: true, coords: { lat: 19.4351, lng: -99.141 }, priority: true, volumeFlag: true, followup: true },
+      { name: 'Mini Súper del Parque', zone: 'Colonia Norte', packages: 24, unitPrice: 25, sep: 5, oct: 0, nov: 6, central: false, coords: { lat: 19.44, lng: -99.13 }, priority: false, volumeFlag: true, followup: true },
+      { name: 'Tienda El Roble', zone: 'Barrio San Miguel', packages: 8, unitPrice: 25, sep: 0, oct: 0, nov: 0, central: false, coords: null, priority: false, volumeFlag: false, followup: false },
+      { name: 'Mercado Central 2', zone: 'Centro histórico', packages: 15, unitPrice: 25, sep: 0, oct: 0, nov: 0, central: true, coords: { lat: 19.427, lng: -99.127 }, priority: true, volumeFlag: true, followup: false }
     ];
     state.clients = examples;
     state.source = 'Datos de ejemplo';
+    state.headers = [];
     state.demo = true;
     state.filter = 'priority';
     $('#eyebrow').textContent = 'Ejemplo · Giga';
@@ -282,6 +337,7 @@
     $('#uploadBtn').addEventListener('click', () => fileInput.click());
     $('#emptyUploadBtn').addEventListener('click', () => fileInput.click());
     $('#demoBtn').addEventListener('click', demoData);
+    $('#exportBtn').addEventListener('click', exportWorkbook);
     $('#menuBtn').addEventListener('click', showMenu);
     fileInput.addEventListener('change', (event) => { const file = event.target.files[0]; if (file) readFile(file); event.target.value = ''; });
     $('#searchInput').addEventListener('input', (event) => { state.query = event.target.value; $('#clearSearch').hidden = !state.query; render(); });
@@ -298,6 +354,20 @@
         try { await navigator.clipboard.writeText(copyButton.dataset.copy); toast('Enlace de Maps copiado'); }
         catch { toast('No se pudo copiar el enlace.'); }
       }
+    });
+    document.addEventListener('change', (event) => {
+      const input = event.target;
+      const id = input.dataset.visited || input.dataset.recovered || input.dataset.pending || input.dataset.saleQuantity || input.dataset.currentPrice;
+      if (!id) return;
+      const client = state.clients.find((item) => item.id === id);
+      if (!client) return;
+      if (input.dataset.visited) client.visited = input.checked;
+      if (input.dataset.recovered) client.recovered = input.checked;
+      if (input.dataset.pending) client.pending = input.value;
+      if (input.dataset.saleQuantity) client.saleQuantity = input.value === '' ? '' : parseNumber(input.value);
+      if (input.dataset.currentPrice) client.currentPrice = input.value === '' ? '' : parseNumber(input.value);
+      saveRecovery();
+      if (input.type === 'checkbox') render();
     });
     let dragDepth = 0;
     document.addEventListener('dragenter', (event) => { event.preventDefault(); dragDepth += 1; $('#dropOverlay').hidden = false; });

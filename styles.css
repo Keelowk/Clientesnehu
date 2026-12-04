@@ -601,6 +601,114 @@ main {
   font-weight: 650;
 }
 
+.monthly-values {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.monthly-values div {
+  min-width: 0;
+}
+
+.monthly-values span,
+.monthly-values strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monthly-values span {
+  color: var(--muted);
+  font-size: 8.5px;
+}
+
+.monthly-values strong {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.recovery-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.recovery-toolbar p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.recovery-toolbar .btn-lg { min-height: 38px; padding: 0 11px; font-size: 11px; }
+
+.recovery-panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 9px;
+  border-radius: 10px;
+  background: #f7f8fa;
+}
+
+.recovery-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.recovery-panel .recovered-check {
+  flex-direction: row;
+  align-items: center;
+  color: var(--teal-ink);
+  font-size: 12px;
+}
+
+.recovery-panel .visit-check {
+  flex-direction: row;
+  align-items: center;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.recovery-panel .pending-field {
+  grid-column: 1 / -1;
+}
+
+.recovery-panel input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+
+.recovery-panel textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
 .card-actions {
   display: flex;
   gap: 6px;
