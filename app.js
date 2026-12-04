@@ -109,6 +109,8 @@
   }
 
   function makeClient(row, columns, index) {
+    const recoveryValue = (column) => column >= 0 ? row[column] : undefined;
+    const savedFlag = (column) => /^(si|yes|true|1)$/i.test(normalize(recoveryValue(column)));
     const name = String(row[columns.name] ?? '').trim();
     const zone = columns.zone >= 0 ? String(row[columns.zone] ?? '').trim() : '';
     const packages = columns.packages >= 0 ? parseNumber(row[columns.packages]) : null;
@@ -128,14 +130,20 @@
       central: isCentral(zone),
       coords: columns.lat >= 0 && columns.lng >= 0 ? coordinates(row, columns) : null,
       missing: !name || !zone || packages === null || columns.sep < 0 || columns.oct < 0 || columns.nov < 0,
-      raw: row
+      raw: row,
+      visited: savedFlag(columns.visited),
+      recovered: savedFlag(columns.recovered),
+      priorityPinned: savedFlag(columns.priorityPinned),
+      pending: recoveryValue(columns.pending) ?? '',
+      saleQuantity: recoveryValue(columns.saleQuantity) ?? '',
+      currentPrice: recoveryValue(columns.currentPrice) ?? ''
     };
   }
 
   function classify(clients) {
     clients.forEach((client) => {
-      client.priority = client.central && !client.sep && !client.oct && (client.packages ?? 0) > 10;
-      client.volumeFlag = (client.packages ?? 0) > 10;
+      client.priority = Boolean(client.priorityPinned) || (client.central && client.sep !== null && client.oct !== null && !hasPurchase(client.sep) && !hasPurchase(client.oct) && (client.packages ?? 0) > 10);
+      client.volumeFlag = (client.packages ?? 0) >= 10;
       client.followup = client.nov;
     });
   }
@@ -145,7 +153,7 @@
   function saveRecovery() {
     if (!state.source || state.demo) return;
     const saved = Object.fromEntries(state.clients.map((client) => [client.id, {
-      visited: Boolean(client.visited), recovered: Boolean(client.recovered), pending: client.pending ?? '', saleQuantity: client.saleQuantity ?? '', currentPrice: client.currentPrice ?? ''
+      visited: Boolean(client.visited), recovered: Boolean(client.recovered), priorityPinned: Boolean(client.priorityPinned), pending: client.pending ?? '', saleQuantity: client.saleQuantity ?? '', currentPrice: client.currentPrice ?? ''
     }]));
     try { localStorage.setItem(`clientes-nehu-recuperacion:${state.source}`, JSON.stringify(saved)); }
     catch { toast('No se pudieron guardar los cambios en este navegador.'); }
@@ -160,10 +168,10 @@
 
   function exportWorkbook() {
     if (!state.clients.length || !window.XLSX) return toast('Carga una base de Excel antes de descargar.');
-    const headers = [...state.headers, 'Visitado', 'Recuperado', 'Pendientes', 'Cantidad a vender', 'Precio actual'];
+    const headers = [...state.headers, 'Visitado', 'Recuperado', 'Prioridad manual', 'Pendientes', 'Cantidad a vender diciembre', 'Precio actual diciembre'];
     const rows = state.clients.map((client) => [
       ...state.headers.map((_, index) => client.raw[index] ?? ''),
-      client.visited ? 'Sí' : 'No', client.recovered ? 'Sí' : 'No', client.pending ?? '', client.saleQuantity ?? '', client.currentPrice ?? ''
+      client.visited ? 'Sí' : 'No', client.recovered ? 'Sí' : 'No', client.priorityPinned ? 'Sí' : 'No', client.pending ?? '', client.saleQuantity ?? '', client.currentPrice ?? ''
     ]);
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     const workbook = XLSX.utils.book_new();
@@ -177,11 +185,14 @@
     const count = {
       priority: state.clients.filter((client) => client.priority).length,
       volume: state.clients.filter((client) => client.volumeFlag).length,
-      nov: state.clients.filter((client) => client.followup).length
+      nov: state.clients.filter((client) => client.followup).length,
+      visited: state.clients.filter((client) => client.visited).length,
+      recovered: state.clients.filter((client) => client.recovered).length,
+      pending: state.clients.filter((client) => client.pending?.trim()).length
     };
     $('#stats').innerHTML = [
       ['priority', count.priority, 'Prioridad', 'Céntricos · >10'],
-      ['volume', count.volume, 'Volumen alto', 'Más de 10 paquetes'],
+      ['volume', count.volume, 'Volumen alto', '10 paquetes o más'],
       ['nov', count.nov, 'Seguimiento', 'Compraron en nov.']
     ].map(([key, amount, title, subtitle]) => `<button class="stat ${key} ${state.filter === key ? 'active' : ''}" type="button" data-filter="${key}"><strong>${amount}</strong><span>${title}</span><span>${subtitle}</span></button>`).join('');
   }
@@ -191,9 +202,12 @@
       all: state.clients.length,
       priority: state.clients.filter((client) => client.priority).length,
       volume: state.clients.filter((client) => client.volumeFlag).length,
-      nov: state.clients.filter((client) => client.followup).length
+      nov: state.clients.filter((client) => client.followup).length,
+      visited: state.clients.filter((client) => client.visited).length,
+      recovered: state.clients.filter((client) => client.recovered).length,
+      pending: state.clients.filter((client) => client.pending?.trim()).length
     };
-    const labels = [['all', 'Todos'], ['priority', 'Prioridad'], ['volume', '>10 paquetes'], ['nov', 'Noviembre']];
+    const labels = [['all', 'Todos'], ['priority', 'Prioridad'], ['volume', '10+ paquetes'], ['nov', 'Noviembre'], ['visited', 'Visitados'], ['recovered', 'Recuperados'], ['pending', 'Pendientes']];
     $('#chips').innerHTML = labels.map(([key, label]) => `<button class="chip ${state.filter === key ? 'active' : ''}" type="button" role="tab" aria-selected="${state.filter === key}" data-filter="${key}">${label}<span class="count">${counts[key]}</span></button>`).join('');
   }
 
@@ -216,9 +230,10 @@
       <div class="recovery-panel">
         <label class="visit-check"><input type="checkbox" data-visited="${escapeHTML(client.id)}" ${client.visited ? 'checked' : ''}> Visitado</label>
         <label class="recovered-check"><input type="checkbox" data-recovered="${escapeHTML(client.id)}" ${client.recovered ? 'checked' : ''}> Recuperado</label>
+        <label class="visit-check"><input type="checkbox" data-priority="${escapeHTML(client.id)}" ${client.priorityPinned ? 'checked' : ''}> Mantener en prioridad</label>
         <label class="pending-field">Pendientes<textarea data-pending="${escapeHTML(client.id)}" rows="2" placeholder="Anota qué falta o cuándo volver">${escapeHTML(client.pending ?? '')}</textarea></label>
-        <label>Cantidad a vender<input type="number" min="0" step="any" data-sale-quantity="${escapeHTML(client.id)}" value="${escapeHTML(client.saleQuantity ?? '')}" placeholder="Cantidad"></label>
-        <label>Precio actual<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
+        <label>Cantidad a vender en diciembre<input type="number" min="0" step="any" data-sale-quantity="${escapeHTML(client.id)}" value="${escapeHTML(client.saleQuantity ?? '')}" placeholder="Cantidad"></label>
+        <label>Precio actual de diciembre<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
       </div>
       <div class="card-actions"><a class="btn primary ${mapHref ? '' : 'disabled'}" ${mapHref ? `href="${mapHref}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true" tabindex="-1"'}>${MAP_ICON}<span>${mapHref ? 'Abrir en Maps' : 'Sin coordenadas'}</span></a><button class="btn copy" type="button" data-copy="${escapeHTML(mapHref)}" ${mapHref ? '' : 'disabled'} aria-label="Copiar enlace de Google Maps" title="Copiar enlace">${COPY_ICON}</button></div>
     </article>`;
@@ -229,7 +244,7 @@
     renderChips();
     const query = normalize(state.query);
     let list = state.clients.filter((client) => {
-      const matchesFilter = state.filter === 'all' || (state.filter === 'priority' ? client.priority : state.filter === 'volume' ? client.volumeFlag : client.followup);
+      const matchesFilter = state.filter === 'all' || (state.filter === 'priority' ? client.priority : state.filter === 'volume' ? client.volumeFlag : state.filter === 'nov' ? client.followup : state.filter === 'visited' ? client.visited : state.filter === 'recovered' ? client.recovered : Boolean(client.pending?.trim()));
       return matchesFilter && (!query || normalize(`${client.name} ${client.zone}`).includes(query));
     });
     list.sort((a, b) => {
@@ -251,6 +266,8 @@
 
   function importRows(headers, rows, filename) {
     const detected = detectColumns(headers);
+    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
+    Object.entries(recoveryAliases).forEach(([key, aliases]) => { detected[key] = findHeader(headers, aliases); });
     showMapping(headers, rows, detected, filename);
   }
 
@@ -267,6 +284,7 @@
     $('#cancelMapping').addEventListener('click', closeSheet);
     $('#applyMapping').addEventListener('click', () => {
       const columns = Object.fromEntries(fields.map(([key]) => [key, Number($(`#map-${key}`).value)]));
+      ['visited', 'recovered', 'priorityPinned', 'pending', 'saleQuantity', 'currentPrice'].forEach((key) => { columns[key] = detected[key]; });
       if (columns.name < 0) return toast('Selecciona la columna del nombre.');
       state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
       state.source = filename;
@@ -277,6 +295,7 @@
       if (!state.clients.length) { setView('empty'); return toast('No se encontraron filas de clientes.'); }
       classify(state.clients);
       restoreRecovery(state.clients, filename);
+      classify(state.clients);
       $('#eyebrow').textContent = `Base · ${filename}`;
       render();
       toast(`${state.clients.length} clientes cargados`);
@@ -329,7 +348,7 @@
   }
 
   function showMethod() {
-    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra en septiembre ni octubre.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Datos incompletos</h3><p>Si no se reconoce una columna de zona, paquetes o meses, revisa la asignación al importar y las etiquetas de cada cliente.</p></div></div><p class="sheet-note">Los enlaces de Google Maps usan latitud y longitud de la fila. Los archivos se procesan en este dispositivo; la librería de Excel se carga desde una CDN.</p>`);
+    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra registrada en septiembre ni octubre. También puedes fijar a un cliente con el check.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Datos incompletos</h3><p>10 paquetes o más. Los meses vacíos o no asignados no confirman que no hubo compras. Si faltan columnas, revisa la asignación al importar.</p></div></div><p class="sheet-note">Los enlaces de Google Maps usan latitud y longitud de la fila. Los archivos se procesan en este dispositivo; la librería de Excel se carga desde una CDN.</p>`);
   }
 
   function installEvents() {
@@ -357,12 +376,13 @@
     });
     document.addEventListener('change', (event) => {
       const input = event.target;
-      const id = input.dataset.visited || input.dataset.recovered || input.dataset.pending || input.dataset.saleQuantity || input.dataset.currentPrice;
+      const id = input.dataset.visited || input.dataset.recovered || input.dataset.priority || input.dataset.pending || input.dataset.saleQuantity || input.dataset.currentPrice;
       if (!id) return;
       const client = state.clients.find((item) => item.id === id);
       if (!client) return;
       if (input.dataset.visited) client.visited = input.checked;
       if (input.dataset.recovered) client.recovered = input.checked;
+      if (input.dataset.priority) { client.priorityPinned = input.checked; classify(state.clients); }
       if (input.dataset.pending) client.pending = input.value;
       if (input.dataset.saleQuantity) client.saleQuantity = input.value === '' ? '' : parseNumber(input.value);
       if (input.dataset.currentPrice) client.currentPrice = input.value === '' ? '' : parseNumber(input.value);
