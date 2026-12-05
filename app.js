@@ -231,8 +231,9 @@
     }
   }
 
-  function googleAccessToken() {
+  function googleAccessToken(options = {}) {
     return new Promise((resolve, reject) => {
+      if (googleToken && googleTokenExpires > Date.now() + 60000) return resolve(googleToken);
       if (!window.google?.accounts?.oauth2) return reject(googleError('gsi_unavailable', 'No cargó la autorización de Google. Revisa tu conexión.'));
       const client = google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
@@ -245,15 +246,20 @@
         },
         error_callback: (error) => reject(googleError(error.type || error.message, error.message || 'No se pudo autorizar Google.'))
       });
-      client.requestAccessToken({ prompt: 'select_account' });
+      client.requestAccessToken({ prompt: options.interactive ? 'select_account' : '' });
     });
   }
 
   async function sheetRequest(range, options = {}) {
     if (!googleToken || googleTokenExpires <= Date.now()) throw new Error('La autorización venció. Vuelve a conectar Google Sheets.');
-    const endpoint = range === 'values:batchUpdate' ? 'values:batchUpdate' : `values/${encodeURIComponent(range)}`;
+    const endpoint = range === 'values:batchUpdate'
+      ? 'values:batchUpdate'
+      : options.append
+        ? `values/${encodeURIComponent(range)}:append?valueInputOption=${encodeURIComponent(options.valueInputOption || 'USER_ENTERED')}&insertDataOption=${encodeURIComponent(options.insertDataOption || 'INSERT_ROWS')}`
+        : `values/${encodeURIComponent(range)}`;
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${GOOGLE_SHEET_ID}/${endpoint}`;
-    const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${googleToken}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+    const { append, valueInputOption, insertDataOption, ...fetchOptions } = options;
+    const response = await fetch(url, { ...fetchOptions, headers: { Authorization: `Bearer ${googleToken}`, 'Content-Type': 'application/json', ...(fetchOptions.headers || {}) } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message || `Error de Google Sheets (${response.status}).`);
     return result;
@@ -268,7 +274,7 @@
 
   async function loadGoogleSheet() {
     try {
-      await googleAccessToken();
+      await googleAccessToken({ interactive: true });
       const result = await sheetRequest('A:ZZ');
       const matrix = result.values || [];
       const headerIndex = matrix.findIndex((row) => row.some((cell) => String(cell).trim()));
@@ -303,11 +309,171 @@
   }
 
   function showCloudSettings() {
-    openSheet(`<h2>Google Sheets</h2><p class="sheet-sub">Elige tu cuenta en la ventana segura de Google y acepta el permiso para cargar y guardar el seguimiento. La app nunca recibe ni guarda tu contraseña.</p><p class="sheet-note">Hoja configurada: <a href="https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/edit" target="_blank" rel="noopener noreferrer">Abrir Google Sheet</a>. Compártela solo con tu cuenta: si otra cuenta intenta entrar, Google le negará el acceso.</p><div class="sheet-actions"><button class="btn-lg primary" id="googleLoad" type="button">Continuar con Google y cargar hoja</button><button class="btn-lg ghost" id="googleSave" type="button">Guardar seguimiento ahora</button></div>`);
+    const canAdd = state.source === 'Google Sheets' && !state.demo;
+    openSheet(`<h2>Google Sheets</h2><p class="sheet-sub">Elige tu cuenta en la ventana segura de Google y acepta el permiso para cargar y guardar el seguimiento. La app nunca recibe ni guarda tu contraseña.</p><p class="sheet-note">Hoja configurada: <a href="https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/edit" target="_blank" rel="noopener noreferrer">Abrir Google Sheet</a>. Compártela solo con tu cuenta: si otra cuenta intenta entrar, Google le negará el acceso.</p><div class="sheet-actions"><button class="btn-lg primary" id="googleLoad" type="button">Continuar con Google y cargar hoja</button><button class="btn-lg ghost" id="googleSave" type="button">Guardar seguimiento ahora</button></div>${canAdd ? '<div class="sheet-actions"><button class="btn-lg ghost" id="googleAdd" type="button">+ Agregar cliente</button></div>' : ''}`);
     $('#googleLoad').addEventListener('click', loadGoogleSheet);
     $('#googleSave').addEventListener('click', async () => {
-      try { await googleAccessToken(); await saveSheetFollowups(); }
+      try { await googleAccessToken({ interactive: true }); await saveSheetFollowups(); }
       catch (error) { showGoogleError(error, 'No se pudo conectar Google'); }
+    });
+    if (canAdd) $('#googleAdd').addEventListener('click', showAddClientForm);
+  }
+
+  function openInputNumberValue(value) {
+    const number = parseNumber(value);
+    return number === null ? '' : String(number);
+  }
+
+  function resolveColumn(headers, preferred, aliases) {
+    const exact = headers.findIndex((header) => normalize(header) === normalize(preferred));
+    if (exact >= 0) return exact;
+    return findHeader(headers, aliases);
+  }
+
+  function clientRowValue(client, key) {
+    const map = {
+      name: client.name,
+      zone: client.zone,
+      packages: client.packages ?? '',
+      unitPrice: client.unitPrice ?? '',
+      sep: client.sep ?? '',
+      oct: client.oct ?? '',
+      nov: client.nov ?? '',
+      lat: client.coords?.lat ?? '',
+      lng: client.coords?.lng ?? '',
+      visited: client.visited ? 'Sí' : 'No',
+      recovered: client.recovered ? 'Sí' : 'No',
+      priorityPinned: client.priorityPinned ? 'Sí' : 'No',
+      pending: client.pending ?? '',
+      saleQuantity: client.saleQuantity ?? '',
+      currentPrice: client.currentPrice ?? ''
+    };
+    return map[key] ?? '';
+  }
+
+  async function addClientToSheet(form) {
+    if (state.source !== 'Google Sheets' || state.demo) throw new Error('Conecta la hoja de Google antes de agregar clientes.');
+    const read = (name) => String(form.elements[name]?.value ?? '').trim();
+    const name = read('name');
+    if (!name) throw new Error('Escribe el nombre del cliente.');
+    const existing = state.clients.find((client) => normalize(client.name) === normalize(name));
+    if (existing && !window.confirm(`Ya existe "${existing.name}" en la lista. ¿Quieres agregarlo de todos modos?`)) return;
+    const parseOptional = (name) => { const value = read(name); return value === '' ? '' : parseNumber(value); };
+    const lat = parseOptional('lat');
+    const lng = parseOptional('lng');
+    if ((lat === '' ) !== (lng === '')) throw new Error('Si agregas coordenadas, indica latitud y longitud.');
+    if (lat !== '' && (lat < -90 || lat > 90)) throw new Error('La latitud debe estar entre -90 y 90.');
+    if (lng !== '' && (lng < -180 || lng > 180)) throw new Error('La longitud debe estar entre -180 y 180.');
+
+    await googleAccessToken({ interactive: true });
+    const result = await sheetRequest('A:ZZ');
+    const values = result.values || [];
+    const headerIndex = values.findIndex((row) => row.some((cell) => String(cell).trim()));
+    if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados en la hoja.');
+    const headers = values[headerIndex].map((value) => String(value || '').trim());
+    const columns = detectColumns(headers);
+    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
+    Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = resolveColumn(headers, aliases[0], aliases); });
+
+    const preferred = { name: 'Cliente', zone: 'Zona', packages: 'Paquetes', unitPrice: 'P.U.', sep: 'Septiembre', oct: 'Octubre', nov: 'Noviembre', lat: 'Latitud', lng: 'Longitud', visited: 'Visitado', recovered: 'Recuperado', priorityPinned: 'Prioridad manual', pending: 'Pendientes', saleQuantity: 'Cantidad a vender diciembre', currentPrice: 'Precio actual diciembre' };
+    const updates = [];
+    const ensureColumn = (key, aliases) => {
+      let index = columns[key];
+      if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
+      if (index < 0) { index = headers.length; headers.push(preferred[key]); updates.push({ range: `${sheetColumn(index)}${headerIndex + 1}`, values: [[preferred[key]]] }); }
+      columns[key] = index;
+      return index;
+    };
+    // Ensure core columns exist (keep existing mapping where found).
+    ensureColumn('name', ['cliente', 'nombre cliente', 'nombre']);
+    ensureColumn('zone', ['zona', 'barrio', 'sector', 'ubicacion']);
+    ensureColumn('packages', ['paquetes', 'cantidad paquetes', 'total paquetes']);
+    ensureColumn('unitPrice', ['p u', 'precio unitario']);
+    ensureColumn('sep', ['septiembre', 'sep']);
+    ensureColumn('oct', ['octubre', 'oct']);
+    ensureColumn('nov', ['noviembre', 'nov']);
+    // optional / followup columns
+    ensureColumn('visited', ['visitado']);
+    ensureColumn('recovered', ['recuperado']);
+    ensureColumn('priorityPinned', ['prioridad manual']);
+    ensureColumn('pending', ['pendientes']);
+    ensureColumn('saleQuantity', ['cantidad a vender diciembre']);
+    ensureColumn('currentPrice', ['precio actual diciembre']);
+    if (read('lat') !== '' || read('lng') !== '') { ensureColumn('lat', ['latitud', 'lat']); ensureColumn('lng', ['longitud', 'lng', 'lon']); }
+
+    const newClient = {
+      name,
+      zone: read('zone'),
+      packages: parseOptional('packages'),
+      unitPrice: parseOptional('unitPrice'),
+      sep: parseOptional('sep'),
+      oct: parseOptional('oct'),
+      nov: parseOptional('nov'),
+      coords: (lat !== '' && lng !== '') ? { lat, lng } : null,
+      visited: form.elements.visited?.checked || false,
+      recovered: form.elements.recovered?.checked || false,
+      priorityPinned: form.elements.priorityPinned?.checked || false,
+      pending: read('pending'),
+      saleQuantity: parseOptional('saleQuantity'),
+      currentPrice: parseOptional('currentPrice')
+    };
+
+    const row = Array(headers.length).fill('');
+    Object.keys(preferred).forEach((key) => {
+      const index = columns[key];
+      if (index >= 0 && index < row.length) row[index] = clientRowValue(newClient, key);
+    });
+
+    // Persist any newly created header cells first.
+    if (updates.length) await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
+    await sheetRequest('A:ZZ', { method: 'POST', append: true, valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS', body: JSON.stringify({ values: [row] }) });
+    toast('Cliente agregado a la hoja');
+    await loadGoogleSheet();
+  }
+
+  function showAddClientForm() {
+    if (state.source !== 'Google Sheets' || state.demo) {
+      openSheet(`<h2>Agregar cliente</h2><p class="sheet-sub">Primero conecta y carga tu hoja de Google. Así el cliente nuevo se guarda directamente ahí.</p><div class="sheet-actions"><button class="btn-lg primary" id="addNeedLoad" type="button">Conectar y cargar hoja</button><button class="btn-lg ghost" id="googleClose" type="button">Cerrar</button></div>`);
+      $('#addNeedLoad').addEventListener('click', loadGoogleSheet);
+      $('#googleClose').addEventListener('click', closeSheet);
+      return;
+    }
+    openSheet(`<h2>Agregar cliente</h2><p class="sheet-sub">Se agregará una fila nueva al final de tu Google Sheet. Solo el nombre es obligatorio; lo demás puedes dejarlo vacío.</p>
+      <form id="addClientForm" class="add-form">
+        <div class="field"><label for="addName">Nombre <span class="req">*</span></label><input id="addName" name="name" required maxlength="120" placeholder="Ej. Abarrotes Lupita"></div>
+        <div class="field"><label for="addZone">Zona / barrio</label><input id="addZone" name="zone" maxlength="120" placeholder="Ej. Centro"></div>
+        <div class="form-grid">
+          <div class="field"><label for="addPackages">Paquetes</label><input id="addPackages" name="packages" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addUnitPrice">P.U.</label><input id="addUnitPrice" name="unitPrice" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addSep">Septiembre</label><input id="addSep" name="sep" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addOct">Octubre</label><input id="addOct" name="oct" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addNov">Noviembre</label><input id="addNov" name="nov" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addSaleQty">Cantidad a vender dic.</label><input id="addSaleQty" name="saleQuantity" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addCurrentPrice">Precio actual dic.</label><input id="addCurrentPrice" name="currentPrice" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addLat">Latitud (opcional)</label><input id="addLat" name="lat" type="number" step="any" placeholder="19.4326"></div>
+          <div class="field"><label for="addLng">Longitud (opcional)</label><input id="addLng" name="lng" type="number" step="any" placeholder="-99.1332"></div>
+        </div>
+        <div class="field"><label for="addPending">Pendientes</label><textarea id="addPending" name="pending" rows="2" placeholder="Anota qué falta o cuándo volver"></textarea></div>
+        <div class="add-checks">
+          <label class="visit-check"><input type="checkbox" name="visited"> Visitado</label>
+          <label class="recovered-check"><input type="checkbox" name="recovered"> Recuperado</label>
+          <label class="visit-check"><input type="checkbox" name="priorityPinned"> Mantener en prioridad</label>
+        </div>
+        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. Si falta “Zona” u otra columna, la app la crea al final.</p>
+        <div class="sheet-actions"><button class="btn-lg primary" id="addClientSubmit" type="submit">Guardar cliente en la hoja</button><button class="btn-lg ghost" id="addClientCancel" type="button">Cancelar</button></div>
+      </form>`);
+    $('#addClientCancel').addEventListener('click', closeSheet);
+    $('#addClientForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = $('#addClientSubmit');
+      submit.disabled = true;
+      submit.textContent = 'Guardando…';
+      try { await addClientToSheet(event.target); }
+      catch (error) {
+        submit.disabled = false;
+        submit.textContent = 'Guardar cliente en la hoja';
+        showGoogleError(error, 'No se pudo agregar el cliente');
+      }
     });
   }
 
@@ -451,8 +617,10 @@
   }
 
   function showMenu() {
-    openSheet(`<h2>Opciones</h2><p class="sheet-sub">Base: ${escapeHTML(state.source || 'sin cargar')}</p><div class="menu-list"><button class="menu-item" type="button" id="menuCloud"><span class="mi-icon">☁</span><span class="mi-text">Conectar Google Sheets<small>Cargar y guardar el seguimiento en la hoja</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuMethod"><span class="mi-icon">◎</span><span class="mi-text">Cómo se clasifica<small>Consulta las reglas de prioridad y seguimiento</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuClear"><span class="mi-icon">↺</span><span class="mi-text">Limpiar base<small>Volver a la pantalla de conexión</small></span><span class="mi-arrow">›</span></button></div>`);
+    const canAdd = state.source === 'Google Sheets' && !state.demo;
+    openSheet(`<h2>Opciones</h2><p class="sheet-sub">Base: ${escapeHTML(state.source || 'sin cargar')}</p><div class="menu-list"><button class="menu-item" type="button" id="menuCloud"><span class="mi-icon">☁</span><span class="mi-text">Conectar Google Sheets<small>Cargar y guardar el seguimiento en la hoja</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuAdd" ${canAdd ? '' : 'disabled'}><span class="mi-icon">+</span><span class="mi-text">Agregar cliente<small>${canAdd ? 'Guardar una fila nueva en la hoja' : 'Conecta y carga la hoja primero'}</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuMethod"><span class="mi-icon">◎</span><span class="mi-text">Cómo se clasifica<small>Consulta las reglas de prioridad y seguimiento</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuClear"><span class="mi-icon">↺</span><span class="mi-text">Limpiar base<small>Volver a la pantalla de conexión</small></span><span class="mi-arrow">›</span></button></div>`);
     $('#menuCloud').addEventListener('click', showCloudSettings);
+    $('#menuAdd').addEventListener('click', () => { if (canAdd) showAddClientForm(); });
     $('#menuMethod').addEventListener('click', showMethod);
     $('#menuClear').addEventListener('click', () => { state.clients = []; state.source = ''; state.filter = 'priority'; $('#eyebrow').textContent = 'Cartera · Giga'; closeSheet(); setView('empty'); });
   }
@@ -465,8 +633,9 @@
     on('#connectSheetBtn', 'click', loadGoogleSheet);
     on('#cloudBtn', 'click', showCloudSettings);
     on('#menuBtn', 'click', showMenu);
+    on('#addClientBtn', 'click', showAddClientForm);
     on('#saveNowBtn', 'click', async () => {
-      try { await googleAccessToken(); await saveSheetFollowups(); }
+      try { await googleAccessToken({ interactive: true }); await saveSheetFollowups(); }
       catch (error) { showGoogleError(error, 'No se pudo conectar Google'); }
     });
     on('#searchInput', 'input', (event) => { state.query = event.target.value; $('#clearSearch').hidden = !state.query; render(); });
