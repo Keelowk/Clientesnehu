@@ -27,6 +27,65 @@
     state.toastTimer = setTimeout(() => element.classList.remove('show'), 2400);
   }
 
+  function googleError(code, detail) {
+    const error = new Error(detail || code || 'No se pudo autorizar Google.');
+    error.code = String(code || '').toLowerCase();
+    return error;
+  }
+
+  function googleErrorHelp(raw) {
+    const text = String(raw || '').toLowerCase();
+    if (/invalid_client|\b401\b/.test(text)) return {
+      title: 'Google no reconoce esta app',
+      note: 'El Client ID configurado no existe o no es de tipo “Aplicación web”. El error ocurre antes de llegar a tu hoja.',
+      detail: `Client ID configurado: ${GOOGLE_CLIENT_ID}`,
+      steps: [
+        'Abre Google Cloud Console → APIs & Services → OAuth consent screen y configúrala (tipo External, en Testing, agrega tu correo como test user).',
+        'Ve a Credentials y revisa que ese Client ID exista y sea de tipo “Aplicación web”.',
+        'Si no aparece, crea uno nuevo y en Authorized JavaScript origins agrega exactamente https://keelowk.github.io (sin /Clientesnehu/ y sin barra final).',
+        'Copia el Client ID nuevo y pégalo en la sala para que la app lo use.'
+      ]
+    };
+    if (/origin_mismatch|no registered origin|idpiframe_initialization_failed/.test(text)) return {
+      title: 'Origen no autorizado',
+      note: 'El Client ID existe, pero el dominio de la app no está entre sus orígenes permitidos.',
+      steps: [
+        'Abre Google Cloud Console → Credentials y edita el OAuth client ID de tipo “Aplicación web”.',
+        'En Authorized JavaScript origins agrega https://keelowk.github.io, sin ruta y sin barra final.',
+        'Guarda y espera un minuto: Google tarda en aplicar el cambio.',
+        'Vuelve a intentar con Reintentar.'
+      ]
+    };
+    if (/permission|\b403\b|forbidden|does not have/.test(text)) return {
+      title: 'Sin permiso sobre la hoja',
+      note: 'La cuenta con la que entraste no puede leer o editar esta hoja.',
+      steps: [
+        'Abre la hoja en Google Sheets e inicia sesión con la misma cuenta.',
+        'Comparte la hoja con esa cuenta con permiso de Editor.',
+        'Si tienes varias cuentas, elige la correcta en la ventana de Google.',
+        'Vuelve a intentar con Reintentar.'
+      ]
+    };
+    return null;
+  }
+
+  function showGoogleError(error, fallback = 'No se pudo conectar Google', retry = loadGoogleSheet) {
+    const code = String(error?.code || '').toLowerCase();
+    if (code === 'access_denied') return toast('No diste permiso a la app. Puedes intentarlo de nuevo.');
+    if (code === 'popup_closed') return toast('Cerraste la ventana de Google antes de terminar.');
+    if (code === 'popup_failed_to_open') return toast('El navegador bloqueó la ventana de Google. Permite ventanas emergentes e intenta de nuevo.');
+    const info = code === 'gsi_unavailable' ? null : googleErrorHelp(`${code} ${error?.message || ''}`);
+    if (!info) return toast(`${fallback}: ${error?.message || 'error desconocido'}`);
+    const steps = info.steps.map((text, index) => `<div class="rule"><span class="rule-num amber">${index + 1}</span><div><p>${escapeHTML(text)}</p></div></div>`).join('');
+    const detail = info.detail ? `<p class="sheet-note">${escapeHTML(info.detail)}</p>` : '';
+    const actions = retry
+      ? `<div class="sheet-actions"><button class="btn-lg primary" id="googleRetry" type="button">Reintentar</button><button class="btn-lg ghost" id="googleClose" type="button">Cerrar</button></div>`
+      : `<div class="sheet-actions"><button class="btn-lg primary" id="googleClose" type="button">Entendido</button></div>`;
+    openSheet(`<h2>${escapeHTML(info.title)}</h2><p class="sheet-sub">${escapeHTML(info.note)}</p>${detail}${steps}<p class="sheet-note">Esto no cambia ni borra tu hoja: solo impide iniciar sesión desde esta app.</p>${actions}`);
+    if (retry) $('#googleRetry').addEventListener('click', () => { closeSheet(); retry(); });
+    $('#googleClose').addEventListener('click', closeSheet);
+  }
+
   function setView(view) {
     $('#loadingState').hidden = view !== 'loading';
     $('#emptyState').hidden = view !== 'empty';
@@ -174,17 +233,17 @@
 
   function googleAccessToken() {
     return new Promise((resolve, reject) => {
-      if (!window.google?.accounts?.oauth2) return reject(new Error('No cargó la autorización de Google. Revisa tu conexión.'));
+      if (!window.google?.accounts?.oauth2) return reject(googleError('gsi_unavailable', 'No cargó la autorización de Google. Revisa tu conexión.'));
       const client = google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: 'https://www.googleapis.com/auth/spreadsheets',
         callback: (response) => {
-          if (response.error) return reject(new Error(response.error_description || response.error));
+          if (response.error) return reject(googleError(response.error, response.error_description || response.error));
           googleToken = response.access_token;
           googleTokenExpires = Date.now() + Number(response.expires_in || 3600) * 1000;
           resolve(googleToken);
         },
-        error_callback: (error) => reject(new Error(error.message || 'No se pudo autorizar Google.'))
+        error_callback: (error) => reject(googleError(error.type || error.message, error.message || 'No se pudo autorizar Google.'))
       });
       client.requestAccessToken({ prompt: 'select_account' });
     });
@@ -219,7 +278,7 @@
       applySheetData(headers, rows, 'Google Sheets');
       closeSheet();
       toast('Hoja cargada desde Google Sheets');
-    } catch (error) { toast(`No se pudo cargar la hoja: ${error.message}`); }
+    } catch (error) { showGoogleError(error, 'No se pudo cargar la hoja'); }
   }
 
   async function saveSheetFollowups() {
@@ -240,7 +299,7 @@
       });
       await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
       toast('Seguimiento guardado en Google Sheets');
-    } catch (error) { toast(`No se guardó en la hoja: ${error.message}`); }
+    } catch (error) { showGoogleError(error, 'No se guardó en la hoja', false); }
   }
 
   function showCloudSettings() {
@@ -248,7 +307,7 @@
     $('#googleLoad').addEventListener('click', loadGoogleSheet);
     $('#googleSave').addEventListener('click', async () => {
       try { await googleAccessToken(); await saveSheetFollowups(); }
-      catch (error) { toast(`No se pudo conectar Google: ${error.message}`); }
+      catch (error) { showGoogleError(error, 'No se pudo conectar Google'); }
     });
   }
 
@@ -408,7 +467,7 @@
     on('#menuBtn', 'click', showMenu);
     on('#saveNowBtn', 'click', async () => {
       try { await googleAccessToken(); await saveSheetFollowups(); }
-      catch (error) { toast(`No se pudo conectar Google: ${error.message}`); }
+      catch (error) { showGoogleError(error, 'No se pudo conectar Google'); }
     });
     on('#searchInput', 'input', (event) => { state.query = event.target.value; $('#clearSearch').hidden = !state.query; render(); });
     on('#clearSearch', 'click', () => { state.query = ''; $('#searchInput').value = ''; $('#clearSearch').hidden = true; render(); $('#searchInput').focus(); });
