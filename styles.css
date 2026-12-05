@@ -1257,3 +1257,8 @@ main {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+.geo-row { margin: 10px 0 2px; display: flex; flex-direction: column; gap: 8px; }
+.geo-btn { width: 100%; }
+.geo-btn:disabled { opacity: 0.6; cursor: wait; }
+.geo-hint { margin: 0 2px; color: var(--muted); font-size: 11px; line-height: 1.45; }

@@ -3,7 +3,7 @@
 
   const $ = (selector) => document.querySelector(selector);
   const on = (selector, event, handler) => { const element = $(selector); if (element) element.addEventListener(event, handler); };
-  const state = { clients: [], source: '', headers: [], filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false, view: 'list' };
+  const state = { clients: [], source: '', headers: [], coordInfo: { lat: '', lng: '', coord: '' }, filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false, view: 'list' };
   let leafletMap = null;
   let leafletLayer = null;
   let googleToken = '';
@@ -120,19 +120,44 @@
     return -1;
   }
 
+  function findHeaderExact(headers, aliases) {
+    const normalized = headers.map(slugHeader);
+    for (const alias of aliases) {
+      const wanted = normalize(alias);
+      const exact = normalized.findIndex((header) => header === wanted);
+      if (exact >= 0) return exact;
+    }
+    return -1;
+  }
+
   function detectColumns(headers) {
     const aliases = {
       name: ['cliente', 'nombre cliente', 'nombre', 'razon social', 'client'],
       zone: ['zona', 'barrio', 'sector', 'ubicacion', 'direccion', 'dirección'],
       packages: ['paquetes', 'volumen', 'cantidad paquetes', 'total paquetes', 'compras paquetes', 'piezas'],
       unitPrice: ['p u', 'p.u.', 'precio unitario', 'precio por unidad', 'precio paquete', 'precio por paquete'],
-      lat: ['latitud', 'latitude', 'lat'],
-      lng: ['longitud', 'longitude', 'lon', 'lng'],
+      lat: ['latitud', 'latitude', 'lat', 'coord y', 'coordenada y', 'coordenada lat', 'geo lat'],
+      lng: ['longitud', 'longitude', 'lng', 'lon', 'long', 'coord x', 'coordenada x', 'coordenada lng', 'geo lng'],
       sep: ['septiembre', 'setiembre', 'sep', 'sept'],
       oct: ['octubre', 'oct'],
       nov: ['noviembre', 'nov']
     };
-    return Object.fromEntries(Object.entries(aliases).map(([key, names]) => [key, findHeader(headers, names)]));
+    const columns = Object.fromEntries(Object.entries(aliases).map(([key, names]) => [key, findHeader(headers, names)]));
+    // Single-letter X/Y only on exact match (avoid false positives).
+    if (columns.lat < 0) { const y = findHeaderExact(headers, ['y']); if (y >= 0) columns.lat = y; }
+    if (columns.lng < 0) { const x = findHeaderExact(headers, ['x']); if (x >= 0) columns.lng = x; }
+    // Fallback: any header whose name clearly means lat/lng (catches "Lat.", "Long.", "coord_lat", etc.)
+    if (columns.lat < 0) columns.lat = headers.findIndex((h) => /\b(latitud|latitude|lat)\b/.test(normalize(h)));
+    if (columns.lng < 0) columns.lng = headers.findIndex((h, i) => i !== columns.lat && /\b(longitud|longitude|lng|lon|long)\b/.test(normalize(h)));
+    // Combined coords column (e.g. "Coordenadas", "GPS", "Maps", a link/ubicacion column).
+    const coordHeader = headers.findIndex((header, index) => {
+      if (index === columns.lat || index === columns.lng) return false;
+      const h = normalize(header);
+      if (!h) return false;
+      return /\b(coordenadas?|coords?|gps|google maps|maps|mapa|link mapa|liga mapa|url mapa|enlace mapa|ubicacion gps|ubicacion|posicion|localizacion|geolocalizacion|punto|waze)\b/.test(h);
+    });
+    columns.coord = coordHeader;
+    return columns;
   }
 
   function parseNumber(value) {
@@ -168,11 +193,73 @@
     return /\b(centro|centrica|centrico|zona central|casco urbano|downtown)\b/.test(normalize(zone));
   }
 
+  function asLatLng(a, b) {
+    let lat = a; let lng = b;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    // Swap if values were entered as lng,lat (common)
+    if (Math.abs(lat) > 90 && Math.abs(lng) <= 90) { const t = lat; lat = lng; lng = t; }
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
+    return null;
+  }
+
+  function parseCoordPair(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    // Google Maps URL patterns: @lat,lng  or  ?q=lat,lng  or  /search/lat,lng  or !3d..!4d..
+    const at = text.match(/@(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/);
+    const q = text.match(/[?&](?:q|query|ll)=(-?\d{1,2}(?:\.\d+)?)\s*[,+%20]\s*(-?\d{1,3}(?:\.\d+)?)/i);
+    const path = text.match(/\/search\/(-?\d{1,2}(?:\.\d+)?)\s*[,+]\s*(-?\d{1,3}(?:\.\d+)?)/i);
+    const place = text.match(/!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/);
+    const match = at || q || path || place;
+    if (match) {
+      const coords = asLatLng(Number(match[1]), Number(match[2]));
+      if (coords) return coords;
+    }
+    // "lat, lng" / "lat lng" / "lat;lng" (two numbers, dot decimals)
+    const pair = text.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+    if (pair) return asLatLng(Number(pair[1]), Number(pair[2]));
+    // Decimal-comma pair like "19,4326; -99,1332" or "19,4326 -99,1332"
+    const decComma = text.match(/^\s*(-?\d{1,2}),(\d+)\s*[;\s]\s*(-?\d{1,3}),(\d+)\s*$/);
+    if (decComma) return asLatLng(Number(`${decComma[1]}.${decComma[2]}`), Number(`${decComma[3]}.${decComma[4]}`));
+    return null;
+  }
+
   function coordinates(row, columns) {
-    const lat = parseNumber(row[columns.lat]);
-    const lng = parseNumber(row[columns.lng]);
-    if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-    return { lat, lng };
+    // 1) Separate lat/lng columns
+    if (columns.lat >= 0 && columns.lng >= 0) {
+      const lat = parseNumber(row[columns.lat]);
+      const lng = parseNumber(row[columns.lng]);
+      const direct = asLatLng(lat, lng);
+      if (direct) return direct;
+      // Some sheets put the full "lat,lng" pair in one of these columns.
+      const merged = parseCoordPair(row[columns.lat]) || parseCoordPair(row[columns.lng]);
+      if (merged) return merged;
+    }
+    // 2) Only one of lat/lng detected (or pair stored in a single column)
+    if (columns.lat >= 0) { const p = parseCoordPair(row[columns.lat]); if (p) return p; }
+    if (columns.lng >= 0) { const p = parseCoordPair(row[columns.lng]); if (p) return p; }
+    // 3) A single combined column (Coordenadas / GPS / link)
+    if (columns.coord >= 0) {
+      const fromCell = parseCoordPair(row[columns.coord]);
+      if (fromCell) return fromCell;
+    }
+    // 4) Last resort: scan any cell that looks like coords or a maps link
+    for (const key of Object.keys(row)) {
+      if (key === '__sheetRow') continue;
+      const text = String(row[key] ?? '').trim();
+      if (!text) continue;
+      if (/google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl|!3d-?\d|@-?\d|\b-?\d{1,2}[.,]\d{2,}\s*[,;\s]\s*-?\d{1,3}[.,]\d{2,}/.test(text)) {
+        const found = parseCoordPair(text);
+        if (found) return found;
+      }
+    }
+    // 5) Final fallback: try parsing any cell as a coordinate pair (catches "19.43 -99.13" etc.)
+    for (const key of Object.keys(row)) {
+      if (key === '__sheetRow') continue;
+      const found = parseCoordPair(row[key]);
+      if (found) return found;
+    }
+    return null;
   }
 
   function makeClient(row, columns, index) {
@@ -195,7 +282,7 @@
       oct,
       nov,
       central: isCentral(zone),
-      coords: columns.lat >= 0 && columns.lng >= 0 ? coordinates(row, columns) : null,
+      coords: coordinates(row, columns),
       sheetRow: row.__sheetRow || null,
       missing: !name || !zone || packages === null || columns.sep < 0 || columns.oct < 0 || columns.nov < 0,
       raw: row,
@@ -453,6 +540,7 @@
           <div class="field"><label for="addLat">Latitud (opcional)</label><input id="addLat" name="lat" type="number" step="any" placeholder="19.4326"></div>
           <div class="field"><label for="addLng">Longitud (opcional)</label><input id="addLng" name="lng" type="number" step="any" placeholder="-99.1332"></div>
         </div>
+        <div class="geo-row"><button class="btn-lg ghost geo-btn" id="addUseLocation" type="button">Usar mi ubicación actual</button><p class="geo-hint" id="addGeoHint">Toma la ubicación del teléfono y llena latitud/longitud. Solo se guarda cuando pulses “Guardar cliente en la hoja”.</p></div>
         <div class="field"><label for="addPending">Pendientes</label><textarea id="addPending" name="pending" rows="2" placeholder="Anota qué falta o cuándo volver"></textarea></div>
         <div class="add-checks">
           <label class="visit-check"><input type="checkbox" name="visited"> Visitado</label>
@@ -463,6 +551,23 @@
         <div class="sheet-actions"><button class="btn-lg primary" id="addClientSubmit" type="submit">Guardar cliente en la hoja</button><button class="btn-lg ghost" id="addClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#addClientCancel').addEventListener('click', closeSheet);
+    $('#addUseLocation').addEventListener('click', () => {
+      const hint = $('#addGeoHint');
+      const button = $('#addUseLocation');
+      if (!navigator.geolocation) { hint.textContent = 'Este navegador no puede dar la ubicación. Escribe latitud y longitud a mano.'; return; }
+      button.disabled = true;
+      hint.textContent = 'Pidiendo permiso de ubicación…';
+      navigator.geolocation.getCurrentPosition((position) => {
+        $('#addLat').value = Number(position.coords.latitude.toFixed(6));
+        $('#addLng').value = Number(position.coords.longitude.toFixed(6));
+        hint.textContent = `Ubicación lista (precisión aprox. ${Math.round(position.coords.accuracy)} m). Revisa y guarda el cliente.`;
+        button.disabled = false;
+      }, (error) => {
+        const reason = error.code === 1 ? 'No diste permiso de ubicación.' : error.code === 2 ? 'No se pudo obtener la ubicación.' : 'Tardó demasiado en obtener la ubicación.';
+        hint.textContent = `${reason} Puedes escribir latitud y longitud a mano.`;
+        button.disabled = false;
+      }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    });
     $('#addClientForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       const submit = $('#addClientSubmit');
@@ -485,6 +590,11 @@
     state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
     state.source = source;
     state.headers = headers;
+    state.coordInfo = {
+      lat: columns.lat >= 0 ? headers[columns.lat] : '',
+      lng: columns.lng >= 0 ? headers[columns.lng] : '',
+      coord: columns.coord >= 0 ? headers[columns.coord] : ''
+    };
     state.demo = false;
     state.filter = 'priority';
     if (!state.clients.length) { setView('empty'); toast('No se encontraron filas de clientes en la hoja.'); return; }
@@ -590,7 +700,14 @@
     }
     canvas.hidden = false;
     message.hidden = located.length > 0;
-    if (!located.length) message.textContent = 'Esta selección no tiene coordenadas. Asigna latitud y longitud al importar el Excel para ubicar los puntos.';
+    if (!located.length) {
+      const total = clients.length;
+      const info = state.coordInfo || {};
+      const detected = [info.lat ? `Latitud = “${info.lat}”` : 'Latitud = (no encontrada)', info.lng ? `Longitud = “${info.lng}”` : 'Longitud = (no encontrada)', info.coord ? `Coordenadas/link = “${info.coord}”` : ''].filter(Boolean).join(' · ');
+      message.textContent = total
+        ? `Ninguno de los ${total} clientes de esta selección tiene coordenadas válidas. ${detected ? `Columnas detectadas: ${detected}. ` : ''}Revisa que existan columnas "Latitud" y "Longitud" (o una "Coordenadas"/link de Google Maps) con valores como 19.4326, -99.1332.`
+        : 'Esta selección no tiene clientes.';
+    }
     if (!leafletMap) {
       leafletMap = L.map(canvas, { zoomControl: false, scrollWheelZoom: false }).setView([20, -99], 5);
       L.control.zoom({ position: 'bottomright' }).addTo(leafletMap);
