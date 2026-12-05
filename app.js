@@ -407,11 +407,21 @@
     };
   }
 
+  function hasDecemberPlan(client) {
+    const hasValue = (value) => {
+      if (value === null || value === undefined || value === '') return false;
+      const number = parseNumber(value);
+      return number !== null ? number > 0 : String(value).trim() !== '';
+    };
+    return hasValue(client.saleQuantity) || hasValue(client.currentPrice);
+  }
+
   function classify(clients) {
     clients.forEach((client) => {
       client.priority = Boolean(client.priorityPinned) || (client.central && client.sep !== null && client.oct !== null && !hasPurchase(client.sep) && !hasPurchase(client.oct) && (client.packages ?? 0) > 10);
       client.volumeFlag = (client.packages ?? 0) >= 10;
       client.followup = client.nov;
+      client.december = hasDecemberPlan(client);
     });
   }
 
@@ -833,6 +843,7 @@
       priority: state.clients.filter((client) => client.priority).length,
       volume: state.clients.filter((client) => client.volumeFlag).length,
       nov: state.clients.filter((client) => client.followup).length,
+      december: state.clients.filter((client) => client.december).length,
       visited: state.clients.filter((client) => client.visited).length,
       recovered: state.clients.filter((client) => client.recovered).length,
       pending: state.clients.filter((client) => client.pending?.trim()).length
@@ -840,7 +851,7 @@
     $('#stats').innerHTML = [
       ['priority', count.priority, 'Prioridad', 'Céntricos · >10'],
       ['volume', count.volume, 'Volumen alto', '10 paquetes o más'],
-      ['nov', count.nov, 'Seguimiento', 'Compraron en nov.']
+      ['december', count.december, 'Nuevos/Dic.', 'Con plan de diciembre']
     ].map(([key, amount, title, subtitle]) => `<button class="stat ${key} ${state.filter === key ? 'active' : ''}" type="button" data-filter="${key}"><strong>${amount}</strong><span>${title}</span><span>${subtitle}</span></button>`).join('');
   }
 
@@ -850,11 +861,12 @@
       priority: state.clients.filter((client) => client.priority).length,
       volume: state.clients.filter((client) => client.volumeFlag).length,
       nov: state.clients.filter((client) => client.followup).length,
+      december: state.clients.filter((client) => client.december).length,
       visited: state.clients.filter((client) => client.visited).length,
       recovered: state.clients.filter((client) => client.recovered).length,
       pending: state.clients.filter((client) => client.pending?.trim()).length
     };
-    const labels = [['all', 'Todos'], ['priority', 'Prioridad'], ['volume', '10+ paquetes'], ['nov', 'Noviembre'], ['visited', 'Visitados'], ['recovered', 'Recuperados'], ['pending', 'Pendientes']];
+    const labels = [['all', 'Todos'], ['priority', 'Prioridad'], ['volume', '10+ paquetes'], ['nov', 'Noviembre'], ['december', 'Nuevos/Diciembre'], ['visited', 'Visitados'], ['recovered', 'Recuperados'], ['pending', 'Pendientes']];
     $('#chips').innerHTML = labels.map(([key, label]) => `<button class="chip ${state.filter === key ? 'active' : ''}" type="button" role="tab" aria-selected="${state.filter === key}" data-filter="${key}">${label}<span class="count">${counts[key]}</span></button>`).join('');
   }
 
@@ -867,6 +879,7 @@
     if (hasPurchase(client.sep) || hasPurchase(client.oct)) tags.push(`<span class="tag gray">Compró en ${[hasPurchase(client.sep) ? 'sep.' : '', hasPurchase(client.oct) ? 'oct.' : ''].filter(Boolean).join(' y ')}</span>`);
     else tags.push('<span class="tag coral">Sin compra sep–oct</span>');
     if (client.nov) tags.push('<span class="tag teal">Seguimiento · noviembre</span>');
+    if (client.december) tags.push('<span class="tag green">Nuevo/Diciembre</span>');
     if (client.missing) tags.push('<span class="tag amber">Revisar datos</span>');
     const addressQuery = [client.address, client.zone, client.locality].filter(Boolean).join(', ');
     const mapHref = client.coords
@@ -874,7 +887,7 @@
       : (client.mapsUrl || (addressQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressQuery)}` : ''));
     const mapLabel = client.coords || client.mapsUrl ? 'Abrir en Maps' : (addressQuery ? 'Buscar en Maps' : 'Sin dirección');
     const searchable = normalize(`${client.name} ${client.zone} ${client.address} ${client.locality}`);
-    return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''}" data-search="${escapeHTML(searchable)}">
+    return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''} ${client.december ? 'is-december' : ''}" data-search="${escapeHTML(searchable)}">
       <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML(client.zone || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
       <div class="tags">${tags.join('')}</div>
       <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonth(client.sep)}</strong></div><div><span>Octubre</span><strong>${displayMonth(client.oct)}</strong></div><div><span>Noviembre</span><strong>${displayMonth(client.nov)}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
@@ -895,13 +908,20 @@
     renderChips();
     const query = normalize(state.query);
     let list = state.clients.filter((client) => {
-      const matchesFilter = state.filter === 'all' || (state.filter === 'priority' ? client.priority : state.filter === 'volume' ? client.volumeFlag : state.filter === 'nov' ? client.followup : state.filter === 'visited' ? client.visited : state.filter === 'recovered' ? client.recovered : Boolean(client.pending?.trim()));
+      const matchesFilter = state.filter === 'all'
+        || (state.filter === 'priority' ? client.priority
+        : state.filter === 'volume' ? client.volumeFlag
+        : state.filter === 'nov' ? client.followup
+        : state.filter === 'december' ? client.december
+        : state.filter === 'visited' ? client.visited
+        : state.filter === 'recovered' ? client.recovered
+        : Boolean(client.pending?.trim()));
       return matchesFilter && (!query || normalize(`${client.name} ${client.zone} ${client.address} ${client.locality}`).includes(query));
     });
     list.sort((a, b) => {
       if (state.sort === 'packages') return (b.packages ?? -1) - (a.packages ?? -1);
       if (state.sort === 'name') return a.name.localeCompare(b.name, 'es');
-      return Number(b.priority) - Number(a.priority) || Number(b.followup) - Number(a.followup) || (b.packages ?? -1) - (a.packages ?? -1);
+      return Number(b.priority) - Number(a.priority) || Number(b.december) - Number(a.december) || Number(b.followup) - Number(a.followup) || (b.packages ?? -1) - (a.packages ?? -1);
     });
     $('#resultCount').textContent = `${list.length} ${list.length === 1 ? 'cliente' : 'clientes'}`;
     const showMap = state.view === 'map';
@@ -994,7 +1014,7 @@
   }
 
   function showMethod() {
-    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra registrada en septiembre ni octubre. También puedes fijar a un cliente con el check.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Datos incompletos</h3><p>10 paquetes o más. Los meses vacíos no confirman que no hubo compras. Si a tu hoja le falta una columna, agrégala con el encabezado correspondiente.</p></div></div><p class="sheet-note">Los enlaces de Google Maps y los marcadores usan las coordenadas de cada fila. Visitas, recuperaciones, pendientes y ventas se leen y guardan directamente en tu Google Sheet.</p>`);
+    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra registrada en septiembre ni octubre. También puedes fijar a un cliente con el check.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Nuevos/Diciembre</h3><p>Clientes con “Cantidad a vender en diciembre” o “Precio actual de diciembre” capturado. Sirve para ver el plan de venta de diciembre.</p></div></div><div class="rule"><span class="rule-num amber">4</span><div><h3>Datos incompletos</h3><p>10 paquetes o más. Los meses vacíos no confirman que no hubo compras. Si a tu hoja le falta una columna, agrégala con el encabezado correspondiente.</p></div></div><p class="sheet-note">Los enlaces de Google Maps y los marcadores usan las coordenadas de cada fila. Visitas, recuperaciones, pendientes y ventas se leen y guardan directamente en tu Google Sheet.</p>`);
   }
 
   function installEvents() {
