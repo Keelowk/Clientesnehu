@@ -7,6 +7,7 @@
   <title>Clientes · Mapa Giga</title>
   <meta name="description" content="Clasificación y seguimiento de clientes: visitas, recuperaciones, pendientes y ventas previstas para diciembre.">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 </head>
 <body>
   <div class="phone" id="phone">
@@ -19,8 +20,8 @@
         </div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn" id="uploadBtn" type="button" aria-label="Cargar Excel" title="Cargar Excel">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>
+        <button class="icon-btn" id="cloudBtn" type="button" aria-label="Conectar Google Sheets" title="Conectar Google Sheets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 19h11a4 4 0 0 0 .4-8 6 6 0 0 0-11.5-1.5A4.8 4.8 0 0 0 6.5 19Z"/><path d="M12 16V9m-3 3 3-3 3 3"/></svg>
         </button>
         <button class="icon-btn" id="menuBtn" type="button" aria-label="Más opciones" title="Más opciones">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
@@ -38,17 +39,16 @@
         <div class="empty-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
         </div>
-        <h2>Carga tu base de clientes</h2>
-        <p>Sube el Excel de <strong>MAPA GIGA</strong>. Se procesa en tu teléfono y no se envía a ningún servidor.</p>
+        <h2>Conecta tu Google Sheet</h2>
+        <p>Inicia sesión con Google para cargar la base y guardar allí visitas, recuperaciones, pendientes y ventas. La app no recibe tu contraseña.</p>
         <div class="empty-actions">
-          <button class="btn-lg primary" id="emptyUploadBtn" type="button">Elegir Excel</button>
-          <button class="btn-lg ghost" id="demoBtn" type="button">Ver con datos de ejemplo</button>
+          <button class="btn-lg primary" id="connectSheetBtn" type="button">Conectar con Google</button>
         </div>
-        <p class="empty-hint">También puedes arrastrar el archivo aquí.</p>
+        <p class="empty-hint">Usa la cuenta que tiene acceso de edición a la hoja.</p>
       </section>
 
       <div id="dataView" hidden>
-        <div class="recovery-toolbar"><p>Registra visitas, recuperaciones y pendientes.</p><button class="btn-lg primary" id="exportBtn" type="button">Descargar Excel actualizado</button></div>
+        <div class="recovery-toolbar"><p>Visitas, recuperaciones y pendientes se guardan en tu Google Sheet.</p><button class="btn-lg primary" id="saveNowBtn" type="button">Guardar ahora</button></div>
         <section class="stats" id="stats" aria-label="Resumen de cartera"></section>
 
         <div class="focus-note">
@@ -70,10 +70,11 @@
 
         <div class="list-head">
           <p id="resultCount">0 clientes</p>
-          <button id="sortBtn" class="sort-btn" type="button">Prioridad <span class="caret" aria-hidden="true">▾</span></button>
+          <div class="view-actions"><button id="viewToggle" class="sort-btn" type="button" aria-pressed="false">Mapa</button><button id="sortBtn" class="sort-btn" type="button">Prioridad <span class="caret" aria-hidden="true">▾</span></button></div>
         </div>
 
         <div id="notice"></div>
+        <section id="clientMap" class="client-map" hidden aria-label="Mapa de clientes"><div id="mapCanvas"></div><p id="mapMessage" class="map-message" hidden></p></section>
         <section id="clientList" class="client-list" aria-live="polite"></section>
 
         <div id="filterEmpty" class="filter-empty" hidden>
@@ -85,8 +86,6 @@
     <div class="safe-bottom"></div>
   </div>
 
-  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden>
-
   <div class="sheet-backdrop" id="sheetBackdrop" hidden>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-grabber" aria-hidden="true"></div>
@@ -94,16 +93,10 @@
     </div>
   </div>
 
-  <div class="drop-overlay" id="dropOverlay" hidden>
-    <div class="drop-card">
-      <strong>Suelta el Excel aquí</strong>
-      <span>Se procesa localmente en tu dispositivo.</span>
-    </div>
-  </div>
-
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="app.js"></script>
 </body>
 </html>

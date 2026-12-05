@@ -411,6 +411,13 @@ main {
   margin: 11px 2px 8px;
 }
 
+.view-actions { display: flex; align-items: center; gap: 12px; }
+.view-actions #viewToggle { padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.view-actions #viewToggle[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+.client-map { position: relative; height: min(62dvh, 560px); min-height: 320px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #e9edf0; }
+#mapCanvas { width: 100%; height: 100%; }
+.map-message { position: absolute; z-index: 500; top: 12px; left: 12px; right: 12px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.95); color: var(--muted); font-size: 12px; box-shadow: 0 2px 12px rgba(15,23,42,.12); }
+
 #resultCount {
   margin: 0;
   color: var(--muted);
@@ -1139,6 +1146,18 @@ main {
 }
 
 .field select {
+  width: 100%;
+  height: 41px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  outline: none;
+  background: #fafbfc;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.field input {
   width: 100%;
   height: 41px;
   padding: 0 9px;

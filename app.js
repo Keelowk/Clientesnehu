@@ -2,7 +2,15 @@
   'use strict';
 
   const $ = (selector) => document.querySelector(selector);
-  const state = { clients: [], source: '', headers: [], filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false };
+  const on = (selector, event, handler) => { const element = $(selector); if (element) element.addEventListener(event, handler); };
+  const state = { clients: [], source: '', headers: [], filter: 'priority', query: '', sort: 'priority', toastTimer: 0, demo: false, view: 'list' };
+  let leafletMap = null;
+  let leafletLayer = null;
+  let googleToken = '';
+  let googleTokenExpires = 0;
+  let sheetSaveTimer = 0;
+  const GOOGLE_CLIENT_ID = '79463888779-ane9q8pvlob8kj4qtn86linq9kvoq665.apps.googleusercontent.com';
+  const GOOGLE_SHEET_ID = '147ULS4OudZNvdMZ4MhIJ4-oJXBYwXNTskMUf5fhNLUI';
   const MAP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
   const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
   const normalize = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -129,6 +137,7 @@
       nov,
       central: isCentral(zone),
       coords: columns.lat >= 0 && columns.lng >= 0 ? coordinates(row, columns) : null,
+      sheetRow: row.__sheetRow || null,
       missing: !name || !zone || packages === null || columns.sep < 0 || columns.oct < 0 || columns.nov < 0,
       raw: row,
       visited: savedFlag(columns.visited),
@@ -157,28 +166,106 @@
     }]));
     try { localStorage.setItem(`clientes-nehu-recuperacion:${state.source}`, JSON.stringify(saved)); }
     catch { toast('No se pudieron guardar los cambios en este navegador.'); }
+    if (googleToken && googleTokenExpires > Date.now()) {
+      clearTimeout(sheetSaveTimer);
+      sheetSaveTimer = setTimeout(saveSheetFollowups, 500);
+    }
   }
 
-  function restoreRecovery(clients, source) {
+  function googleAccessToken() {
+    return new Promise((resolve, reject) => {
+      if (!window.google?.accounts?.oauth2) return reject(new Error('No cargó la autorización de Google. Revisa tu conexión.'));
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: 'https://www.googleapis.com/auth/spreadsheets',
+        callback: (response) => {
+          if (response.error) return reject(new Error(response.error_description || response.error));
+          googleToken = response.access_token;
+          googleTokenExpires = Date.now() + Number(response.expires_in || 3600) * 1000;
+          resolve(googleToken);
+        },
+        error_callback: (error) => reject(new Error(error.message || 'No se pudo autorizar Google.'))
+      });
+      client.requestAccessToken({ prompt: 'select_account' });
+    });
+  }
+
+  async function sheetRequest(range, options = {}) {
+    if (!googleToken || googleTokenExpires <= Date.now()) throw new Error('La autorización venció. Vuelve a conectar Google Sheets.');
+    const endpoint = range === 'values:batchUpdate' ? 'values:batchUpdate' : `values/${encodeURIComponent(range)}`;
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${GOOGLE_SHEET_ID}/${endpoint}`;
+    const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${googleToken}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error?.message || `Error de Google Sheets (${response.status}).`);
+    return result;
+  }
+
+  function sheetColumn(index) {
+    let value = index + 1;
+    let label = '';
+    while (value) { const remainder = (value - 1) % 26; label = String.fromCharCode(65 + remainder) + label; value = Math.floor((value - 1) / 26); }
+    return label;
+  }
+
+  async function loadGoogleSheet() {
     try {
-      const saved = JSON.parse(localStorage.getItem(`clientes-nehu-recuperacion:${source}`) || '{}');
-      clients.forEach((client) => Object.assign(client, saved[client.id] || {}));
-    } catch { /* Si los datos guardados no se pueden leer, se inicia sin cambios. */ }
+      await googleAccessToken();
+      const result = await sheetRequest('A:ZZ');
+      const matrix = result.values || [];
+      const headerIndex = matrix.findIndex((row) => row.some((cell) => String(cell).trim()));
+      if (headerIndex < 0 || matrix.length <= headerIndex + 1) throw new Error('La hoja no tiene encabezados y filas de clientes.');
+      const headers = matrix[headerIndex].map((value, index) => String(value || `Columna ${index + 1}`).trim());
+      const rows = matrix.slice(headerIndex + 1).map((row, index) => Object.assign(Object.fromEntries(headers.map((_, col) => [col, row[col] ?? ''])), { __sheetRow: headerIndex + index + 2 })).filter((row) => Object.keys(row).some((key) => key !== '__sheetRow' && row[key] !== ''));
+      applySheetData(headers, rows, 'Google Sheets');
+      closeSheet();
+      toast('Hoja cargada desde Google Sheets');
+    } catch (error) { toast(`No se pudo cargar la hoja: ${error.message}`); }
   }
 
-  function exportWorkbook() {
-    if (!state.clients.length || !window.XLSX) return toast('Carga una base de Excel antes de descargar.');
-    const headers = [...state.headers, 'Visitado', 'Recuperado', 'Prioridad manual', 'Pendientes', 'Cantidad a vender diciembre', 'Precio actual diciembre'];
-    const rows = state.clients.map((client) => [
-      ...state.headers.map((_, index) => client.raw[index] ?? ''),
-      client.visited ? 'Sí' : 'No', client.recovered ? 'Sí' : 'No', client.priorityPinned ? 'Sí' : 'No', client.pending ?? '', client.saleQuantity ?? '', client.currentPrice ?? ''
-    ]);
-    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, sheet, 'Clientes');
-    const filename = (state.source.replace(/\.(xlsx|xls|csv)$/i, '') || 'clientes') + '-actualizado.xlsx';
-    XLSX.writeFile(workbook, filename);
-    toast('Excel actualizado descargado');
+  async function saveSheetFollowups() {
+    if (!state.clients.length || state.demo || state.source !== 'Google Sheets' || !googleToken || googleTokenExpires <= Date.now()) return;
+    try {
+      const result = await sheetRequest('A:ZZ');
+      const values = result.values || [];
+      const headerIndex = values.findIndex((row) => row.some((cell) => String(cell).trim()));
+      if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados.');
+      const headers = values[headerIndex];
+      const fields = [['Visitado', (client) => client.visited ? 'Sí' : 'No'], ['Recuperado', (client) => client.recovered ? 'Sí' : 'No'], ['Prioridad manual', (client) => client.priorityPinned ? 'Sí' : 'No'], ['Pendientes', (client) => client.pending ?? ''], ['Cantidad a vender diciembre', (client) => client.saleQuantity ?? ''], ['Precio actual diciembre', (client) => client.currentPrice ?? '']];
+      const updates = [];
+      fields.forEach(([title, getValue]) => {
+        let column = headers.findIndex((header) => normalize(header) === normalize(title));
+        if (column < 0) { column = headers.length; headers.push(title); }
+        updates.push({ range: `${sheetColumn(column)}${headerIndex + 1}`, values: [[title]] });
+        state.clients.forEach((client) => { if (client.sheetRow) updates.push({ range: `${sheetColumn(column)}${client.sheetRow}`, values: [[getValue(client)]] }); });
+      });
+      await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
+      toast('Seguimiento guardado en Google Sheets');
+    } catch (error) { toast(`No se guardó en la hoja: ${error.message}`); }
+  }
+
+  function showCloudSettings() {
+    openSheet(`<h2>Google Sheets</h2><p class="sheet-sub">Elige tu cuenta en la ventana segura de Google y acepta el permiso para cargar y guardar el seguimiento. La app nunca recibe ni guarda tu contraseña.</p><p class="sheet-note">Hoja configurada: <a href="https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/edit" target="_blank" rel="noopener noreferrer">Abrir Google Sheet</a>. Compártela solo con tu cuenta: si otra cuenta intenta entrar, Google le negará el acceso.</p><div class="sheet-actions"><button class="btn-lg primary" id="googleLoad" type="button">Continuar con Google y cargar hoja</button><button class="btn-lg ghost" id="googleSave" type="button">Guardar seguimiento ahora</button></div>`);
+    $('#googleLoad').addEventListener('click', loadGoogleSheet);
+    $('#googleSave').addEventListener('click', async () => {
+      try { await googleAccessToken(); await saveSheetFollowups(); }
+      catch (error) { toast(`No se pudo conectar Google: ${error.message}`); }
+    });
+  }
+
+  function applySheetData(headers, rows, source) {
+    const columns = detectColumns(headers);
+    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
+    Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = findHeader(headers, aliases); });
+    if (columns.name < 0) columns.name = 0;
+    state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
+    state.source = source;
+    state.headers = headers;
+    state.demo = false;
+    state.filter = 'priority';
+    if (!state.clients.length) { setView('empty'); toast('No se encontraron filas de clientes en la hoja.'); return; }
+    classify(state.clients);
+    $('#eyebrow').textContent = `Base · ${source}`;
+    render();
   }
 
   function renderStats() {
@@ -253,10 +340,50 @@
       return Number(b.priority) - Number(a.priority) || Number(b.followup) - Number(a.followup) || (b.packages ?? -1) - (a.packages ?? -1);
     });
     $('#resultCount').textContent = `${list.length} ${list.length === 1 ? 'cliente' : 'clientes'}`;
+    const showMap = state.view === 'map';
+    $('#clientList').hidden = showMap;
+    $('#clientMap').hidden = !showMap;
+    $('#viewToggle').textContent = showMap ? 'Lista' : 'Mapa';
+    $('#viewToggle').setAttribute('aria-pressed', String(showMap));
     $('#clientList').innerHTML = list.map(clientCard).join('');
+    if (showMap) renderMap(list);
     $('#filterEmpty').hidden = list.length > 0;
     $('#notice').innerHTML = state.clients.some((client) => client.missing) ? '<div class="notice"><span aria-hidden="true">ⓘ</span><p>Algunas filas tienen datos incompletos o columnas de meses sin asignar. Revisa las etiquetas “Revisar datos”.</p></div>' : '';
     setView('data');
+  }
+
+  function renderMap(clients) {
+    const mapElement = $('#clientMap');
+    const canvas = $('#mapCanvas');
+    const message = $('#mapMessage');
+    const located = clients.filter((client) => client.coords);
+    if (!window.L) {
+      canvas.hidden = true;
+      message.hidden = false;
+      message.textContent = 'No se pudo cargar el mapa. Revisa tu conexión.';
+      return;
+    }
+    canvas.hidden = false;
+    message.hidden = located.length > 0;
+    if (!located.length) message.textContent = 'Esta selección no tiene coordenadas. Asigna latitud y longitud al importar el Excel para ubicar los puntos.';
+    if (!leafletMap) {
+      leafletMap = L.map(canvas, { zoomControl: false, scrollWheelZoom: false }).setView([20, -99], 5);
+      L.control.zoom({ position: 'bottomright' }).addTo(leafletMap);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(leafletMap);
+      leafletLayer = L.layerGroup().addTo(leafletMap);
+    }
+    leafletLayer.clearLayers();
+    if (!located.length) return;
+    const bounds = [];
+    located.forEach((client) => {
+      const point = [client.coords.lat, client.coords.lng];
+      bounds.push(point);
+      L.marker(point).bindPopup(`<strong>${escapeHTML(client.name)}</strong><br>${escapeHTML(client.zone || 'Zona no indicada')}`).addTo(leafletLayer);
+    });
+    mapElement.dataset.count = String(located.length);
+    if (bounds.length === 1) leafletMap.setView(bounds[0], 14);
+    else leafletMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+    requestAnimationFrame(() => leafletMap.invalidateSize());
   }
 
   function selectFilter(filter) {
@@ -264,106 +391,31 @@
     render();
   }
 
-  function importRows(headers, rows, filename) {
-    const detected = detectColumns(headers);
-    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
-    Object.entries(recoveryAliases).forEach(([key, aliases]) => { detected[key] = findHeader(headers, aliases); });
-    showMapping(headers, rows, detected, filename);
-  }
-
-  function showMapping(headers, rows, detected, filename) {
-    const fields = [
-      ['name', 'Nombre del cliente', true], ['zone', 'Zona / barrio / sector', false], ['packages', 'Cantidad total de paquetes', false], ['unitPrice', 'Precio P.U.', false],
-      ['sep', 'Compras en septiembre', false], ['oct', 'Compras en octubre', false], ['nov', 'Compras en noviembre', false], ['lat', 'Latitud', false], ['lng', 'Longitud', false]
-    ];
-    const options = headers.map((header, index) => `<option value="${index}">${escapeHTML(header || `Columna ${index + 1}`)}</option>`).join('');
-    const selectors = fields.map(([key, label, required]) => `<div class="field"><label for="map-${key}">${label}${required ? ' <span class="req">*</span>' : ''}</label><select id="map-${key}" data-column="${key}"><option value="-1">No asignar</option>${options}</select></div>`).join('');
-    setView(state.clients.length ? 'data' : 'empty');
-    openSheet(`<h2>Revisa las columnas</h2><p class="sheet-sub">Elegimos algunas automáticamente. Confirma qué columna corresponde a cada dato para clasificar bien.</p><div class="source-line"><span class="source-dot"></span><span>Archivo: <strong>${escapeHTML(filename)}</strong></span></div><div>${selectors}</div><div class="sheet-actions"><button class="btn-lg ghost" type="button" id="cancelMapping">Cancelar</button><button class="btn-lg primary" type="button" id="applyMapping">Mostrar clientes</button></div>`);
-    fields.forEach(([key]) => { $(`#map-${key}`).value = String(detected[key]); });
-    $('#cancelMapping').addEventListener('click', closeSheet);
-    $('#applyMapping').addEventListener('click', () => {
-      const columns = Object.fromEntries(fields.map(([key]) => [key, Number($(`#map-${key}`).value)]));
-      ['visited', 'recovered', 'priorityPinned', 'pending', 'saleQuantity', 'currentPrice'].forEach((key) => { columns[key] = detected[key]; });
-      if (columns.name < 0) return toast('Selecciona la columna del nombre.');
-      state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
-      state.source = filename;
-      state.headers = headers;
-      state.demo = false;
-      state.filter = 'priority';
-      closeSheet();
-      if (!state.clients.length) { setView('empty'); return toast('No se encontraron filas de clientes.'); }
-      classify(state.clients);
-      restoreRecovery(state.clients, filename);
-      classify(state.clients);
-      $('#eyebrow').textContent = `Base · ${filename}`;
-      render();
-      toast(`${state.clients.length} clientes cargados`);
-    });
-  }
-
-  async function readFile(file) {
-    if (!file) return;
-    if (!window.XLSX) return toast('No se pudo cargar el lector de Excel. Revisa tu conexión e inténtalo otra vez.');
-    setView('loading');
-    try {
-      const data = await file.arrayBuffer();
-      const workbook = XLSX.read(data, { type: 'array', cellDates: true });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true, blankrows: false });
-      const headerIndex = matrix.findIndex((row) => row.some((cell) => String(cell).trim()));
-      if (headerIndex < 0 || matrix.length <= headerIndex + 1) throw new Error('No hay filas de datos en la primera hoja.');
-      const headers = matrix[headerIndex].map((value, index) => String(value || `Columna ${index + 1}`).trim());
-      const rows = matrix.slice(headerIndex + 1).filter((row) => row.some((value) => value !== '' && value !== null)).map((row) => Object.fromEntries(headers.map((header, index) => [index, row[index] ?? ''])));
-      importRows(headers, rows, file.name);
-    } catch (error) {
-      setView(state.clients.length ? 'data' : 'empty');
-      toast(error.message || 'No se pudo leer el archivo.');
-    }
-  }
-
-  function demoData() {
-    const examples = [
-      { name: 'Comercial Central', zone: 'Zona céntrica · Centro', packages: 18, unitPrice: 25, sep: 4, oct: 0, nov: 0, central: true, coords: { lat: 19.4326, lng: -99.1332 }, priority: true, volumeFlag: true, followup: false },
-      { name: 'Abarrotes La Esquina', zone: 'Centro', packages: 12, unitPrice: 25, sep: 0, oct: 3, nov: 2, central: true, coords: { lat: 19.4351, lng: -99.141 }, priority: true, volumeFlag: true, followup: true },
-      { name: 'Mini Súper del Parque', zone: 'Colonia Norte', packages: 24, unitPrice: 25, sep: 5, oct: 0, nov: 6, central: false, coords: { lat: 19.44, lng: -99.13 }, priority: false, volumeFlag: true, followup: true },
-      { name: 'Tienda El Roble', zone: 'Barrio San Miguel', packages: 8, unitPrice: 25, sep: 0, oct: 0, nov: 0, central: false, coords: null, priority: false, volumeFlag: false, followup: false },
-      { name: 'Mercado Central 2', zone: 'Centro histórico', packages: 15, unitPrice: 25, sep: 0, oct: 0, nov: 0, central: true, coords: { lat: 19.427, lng: -99.127 }, priority: true, volumeFlag: true, followup: false }
-    ];
-    state.clients = examples;
-    state.source = 'Datos de ejemplo';
-    state.headers = [];
-    state.demo = true;
-    state.filter = 'priority';
-    $('#eyebrow').textContent = 'Ejemplo · Giga';
-    render();
-    toast('Estás viendo datos de ejemplo');
-  }
-
   function showMenu() {
-    openSheet(`<h2>Opciones</h2><p class="sheet-sub">Base: ${escapeHTML(state.source || 'sin cargar')}</p><div class="menu-list"><button class="menu-item" type="button" id="menuUpload"><span class="mi-icon">↑</span><span class="mi-text">Cargar otra base<small>Excel o CSV guardado en tu dispositivo</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuMethod"><span class="mi-icon">◎</span><span class="mi-text">Cómo se clasifica<small>Consulta las reglas de prioridad y seguimiento</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuClear"><span class="mi-icon">↺</span><span class="mi-text">Limpiar base<small>Volver a la pantalla de carga</small></span><span class="mi-arrow">›</span></button></div>`);
-    $('#menuUpload').addEventListener('click', () => { closeSheet(); $('#fileInput').click(); });
+    openSheet(`<h2>Opciones</h2><p class="sheet-sub">Base: ${escapeHTML(state.source || 'sin cargar')}</p><div class="menu-list"><button class="menu-item" type="button" id="menuCloud"><span class="mi-icon">☁</span><span class="mi-text">Conectar Google Sheets<small>Cargar y guardar el seguimiento en la hoja</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuMethod"><span class="mi-icon">◎</span><span class="mi-text">Cómo se clasifica<small>Consulta las reglas de prioridad y seguimiento</small></span><span class="mi-arrow">›</span></button><button class="menu-item" type="button" id="menuClear"><span class="mi-icon">↺</span><span class="mi-text">Limpiar base<small>Volver a la pantalla de conexión</small></span><span class="mi-arrow">›</span></button></div>`);
+    $('#menuCloud').addEventListener('click', showCloudSettings);
     $('#menuMethod').addEventListener('click', showMethod);
     $('#menuClear').addEventListener('click', () => { state.clients = []; state.source = ''; state.filter = 'priority'; $('#eyebrow').textContent = 'Cartera · Giga'; closeSheet(); setView('empty'); });
   }
 
   function showMethod() {
-    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra registrada en septiembre ni octubre. También puedes fijar a un cliente con el check.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Datos incompletos</h3><p>10 paquetes o más. Los meses vacíos o no asignados no confirman que no hubo compras. Si faltan columnas, revisa la asignación al importar.</p></div></div><p class="sheet-note">Los enlaces de Google Maps usan latitud y longitud de la fila. Los archivos se procesan en este dispositivo; la librería de Excel se carga desde una CDN.</p>`);
+    openSheet(`<h2>Reglas de clasificación</h2><p class="sheet-sub">La prioridad y el seguimiento se muestran con colores distintos para facilitar la revisión.</p><div class="rule"><span class="rule-num">1</span><div><h3>Prioridad · coral</h3><p>Zona identificada como céntrica, más de 10 paquetes y sin compra registrada en septiembre ni octubre. También puedes fijar a un cliente con el check.</p></div></div><div class="rule"><span class="rule-num teal">2</span><div><h3>Seguimiento · verde</h3><p>Clientes con compra en noviembre, sin importar si también son prioridad.</p></div></div><div class="rule"><span class="rule-num amber">3</span><div><h3>Datos incompletos</h3><p>10 paquetes o más. Los meses vacíos no confirman que no hubo compras. Si a tu hoja le falta una columna, agrégala con el encabezado correspondiente.</p></div></div><p class="sheet-note">Los enlaces de Google Maps y los marcadores usan las coordenadas de cada fila. Visitas, recuperaciones, pendientes y ventas se leen y guardan directamente en tu Google Sheet.</p>`);
   }
 
   function installEvents() {
-    const fileInput = $('#fileInput');
-    $('#uploadBtn').addEventListener('click', () => fileInput.click());
-    $('#emptyUploadBtn').addEventListener('click', () => fileInput.click());
-    $('#demoBtn').addEventListener('click', demoData);
-    $('#exportBtn').addEventListener('click', exportWorkbook);
-    $('#menuBtn').addEventListener('click', showMenu);
-    fileInput.addEventListener('change', (event) => { const file = event.target.files[0]; if (file) readFile(file); event.target.value = ''; });
-    $('#searchInput').addEventListener('input', (event) => { state.query = event.target.value; $('#clearSearch').hidden = !state.query; render(); });
-    $('#clearSearch').addEventListener('click', () => { state.query = ''; $('#searchInput').value = ''; $('#clearSearch').hidden = true; render(); $('#searchInput').focus(); });
-    $('#sortBtn').addEventListener('click', () => { state.sort = state.sort === 'priority' ? 'packages' : state.sort === 'packages' ? 'name' : 'priority'; $('#sortBtn').innerHTML = `${state.sort === 'priority' ? 'Prioridad' : state.sort === 'packages' ? 'Paquetes' : 'Nombre'} <span class="caret" aria-hidden="true">▾</span>`; render(); });
-    $('#showAllBtn').addEventListener('click', () => selectFilter('all'));
-    $('#sheetBackdrop').addEventListener('click', (event) => { if (event.target === $('#sheetBackdrop')) closeSheet(); });
+    on('#connectSheetBtn', 'click', loadGoogleSheet);
+    on('#cloudBtn', 'click', showCloudSettings);
+    on('#menuBtn', 'click', showMenu);
+    on('#saveNowBtn', 'click', async () => {
+      try { await googleAccessToken(); await saveSheetFollowups(); }
+      catch (error) { toast(`No se pudo conectar Google: ${error.message}`); }
+    });
+    on('#searchInput', 'input', (event) => { state.query = event.target.value; $('#clearSearch').hidden = !state.query; render(); });
+    on('#clearSearch', 'click', () => { state.query = ''; $('#searchInput').value = ''; $('#clearSearch').hidden = true; render(); $('#searchInput').focus(); });
+    on('#sortBtn', 'click', () => { state.sort = state.sort === 'priority' ? 'packages' : state.sort === 'packages' ? 'name' : 'priority'; $('#sortBtn').innerHTML = `${state.sort === 'priority' ? 'Prioridad' : state.sort === 'packages' ? 'Paquetes' : 'Nombre'} <span class="caret" aria-hidden="true">▾</span>`; render(); });
+    on('#viewToggle', 'click', () => { state.view = state.view === 'list' ? 'map' : 'list'; render(); });
+    on('#showAllBtn', 'click', () => selectFilter('all'));
+    on('#sheetBackdrop', 'click', (event) => { if (event.target === $('#sheetBackdrop')) closeSheet(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !$('#sheetBackdrop').hidden) closeSheet(); });
     document.addEventListener('click', async (event) => {
       const filterButton = event.target.closest('[data-filter]');
@@ -389,11 +441,6 @@
       saveRecovery();
       if (input.type === 'checkbox') render();
     });
-    let dragDepth = 0;
-    document.addEventListener('dragenter', (event) => { event.preventDefault(); dragDepth += 1; $('#dropOverlay').hidden = false; });
-    document.addEventListener('dragover', (event) => event.preventDefault());
-    document.addEventListener('dragleave', (event) => { event.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('#dropOverlay').hidden = true; });
-    document.addEventListener('drop', (event) => { event.preventDefault(); dragDepth = 0; $('#dropOverlay').hidden = true; readFile(event.dataTransfer.files[0]); });
   }
 
   installEvents();
