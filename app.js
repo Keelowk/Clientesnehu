@@ -130,7 +130,33 @@
     return -1;
   }
 
-  function detectColumns(headers) {
+  // The usual layout of this sheet stores longitude in column P (index 15)
+  // and latitude in column Q (index 16). If the headers don't name them,
+  // verify that those two columns really contain coordinate-like values.
+  function positionalLatLng(headers, rows) {
+    if (headers.length < 17 || !rows.length) return null;
+    let checked = 0;
+    let valid = 0;
+    let decimals = 0;
+    for (const row of rows.slice(0, 40)) {
+      const lngRaw = String(row[15] ?? '').trim();
+      const latRaw = String(row[16] ?? '').trim();
+      if (!lngRaw && !latRaw) continue;
+      checked += 1;
+      if (/[.,]\d+/.test(lngRaw) || /[.,]\d+/.test(latRaw)) decimals += 1;
+      const lng = parseNumber(lngRaw);
+      const lat = parseNumber(latRaw);
+      if (lat === null || lng === null) continue;
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+      if (lat === 0 && lng === 0) continue;
+      valid += 1;
+    }
+    if (checked < 1 || valid < 1 || decimals < 1) return null;
+    if (valid / checked < 0.3) return null;
+    return { lat: 16, lng: 15 };
+  }
+
+  function detectColumns(headers, rows = []) {
     const aliases = {
       name: ['cliente', 'nombre cliente', 'nombre', 'razon social', 'client'],
       zone: ['zona', 'barrio', 'sector', 'ubicacion', 'direccion', 'dirección'],
@@ -157,6 +183,11 @@
       return /\b(coordenadas?|coords?|gps|google maps|maps|mapa|link mapa|liga mapa|url mapa|enlace mapa|ubicacion gps|ubicacion|posicion|localizacion|geolocalizacion|punto|waze)\b/.test(h);
     });
     columns.coord = coordHeader;
+    // Positional fallback: P = longitud, Q = latitud (only if no header named them).
+    if (columns.lat < 0 && columns.lng < 0) {
+      const positional = positionalLatLng(headers, rows);
+      if (positional) { columns.lat = positional.lat; columns.lng = positional.lng; }
+    }
     return columns;
   }
 
@@ -243,7 +274,7 @@
       const fromCell = parseCoordPair(row[columns.coord]);
       if (fromCell) return fromCell;
     }
-    // 4) Last resort: scan any cell that looks like coords or a maps link
+    // 4) Scan any cell that looks like coords or a maps link
     for (const key of Object.keys(row)) {
       if (key === '__sheetRow') continue;
       const text = String(row[key] ?? '').trim();
@@ -253,11 +284,19 @@
         if (found) return found;
       }
     }
-    // 5) Final fallback: try parsing any cell as a coordinate pair (catches "19.43 -99.13" etc.)
+    // 5) Try parsing any cell as a coordinate pair (catches "19.43 -99.13" etc.)
     for (const key of Object.keys(row)) {
       if (key === '__sheetRow') continue;
       const found = parseCoordPair(row[key]);
       if (found) return found;
+    }
+    // 6) Final fallback: the known positional layout P (lng) / Q (lat), in case
+    // columns could not be detected from the headers.
+    const positionalLng = parseNumber(row[15]);
+    const positionalLat = parseNumber(row[16]);
+    if (positionalLat !== null && positionalLng !== null) {
+      const coords = asLatLng(positionalLat, positionalLng);
+      if (coords) return coords;
     }
     return null;
   }
@@ -366,7 +405,11 @@
       const matrix = result.values || [];
       const headerIndex = matrix.findIndex((row) => row.some((cell) => String(cell).trim()));
       if (headerIndex < 0 || matrix.length <= headerIndex + 1) throw new Error('La hoja no tiene encabezados y filas de clientes.');
-      const headers = matrix[headerIndex].map((value, index) => String(value || `Columna ${index + 1}`).trim());
+      // The header row may be shorter than the data rows (e.g. blank headers over
+      // columns P/Q). Keep every column that has data, so no value is discarded.
+      const maxCols = matrix.reduce((max, row) => Math.max(max, row.length), matrix[headerIndex].length);
+      const headerRow = matrix[headerIndex];
+      const headers = Array.from({ length: maxCols }, (_, index) => String(headerRow[index] || `Columna ${index + 1}`).trim());
       const rows = matrix.slice(headerIndex + 1).map((row, index) => Object.assign(Object.fromEntries(headers.map((_, col) => [col, row[col] ?? ''])), { __sheetRow: headerIndex + index + 2 })).filter((row) => Object.keys(row).some((key) => key !== '__sheetRow' && row[key] !== ''));
       applySheetData(headers, rows, 'Google Sheets');
       closeSheet();
@@ -457,8 +500,11 @@
     const values = result.values || [];
     const headerIndex = values.findIndex((row) => row.some((cell) => String(cell).trim()));
     if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados en la hoja.');
-    const headers = values[headerIndex].map((value) => String(value || '').trim());
-    const columns = detectColumns(headers);
+    const maxCols = values.reduce((max, row) => Math.max(max, row.length), values[headerIndex].length);
+    const headerRow = values[headerIndex];
+    const headers = Array.from({ length: maxCols }, (_, index) => String(headerRow[index] || '').trim());
+    const sampleRows = values.slice(headerIndex + 1);
+    const columns = detectColumns(headers, sampleRows);
     const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
     Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = resolveColumn(headers, aliases[0], aliases); });
 
@@ -582,18 +628,32 @@
     });
   }
 
+  function describeColumn(headers, index) {
+    if (index === undefined || index < 0) return '';
+    const header = String(headers[index] ?? '').trim();
+    const letter = sheetColumn(index);
+    return header && !/^Columna \d+$/.test(header) ? `${header} (${letter})` : `${letter} · Columna ${index + 1}`;
+  }
+
   function applySheetData(headers, rows, source) {
-    const columns = detectColumns(headers);
+    const columns = detectColumns(headers, rows);
     const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
     Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = findHeader(headers, aliases); });
     if (columns.name < 0) columns.name = 0;
     state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
     state.source = source;
     state.headers = headers;
+    const sampleRow = rows.find((row) => Object.keys(row).some((k) => k !== '__sheetRow' && String(row[k] ?? '').trim())) || {};
+    const sampleVal = (idx) => idx >= 0 ? String(sampleRow[idx] ?? '').trim().slice(0, 30) : '';
     state.coordInfo = {
-      lat: columns.lat >= 0 ? headers[columns.lat] : '',
-      lng: columns.lng >= 0 ? headers[columns.lng] : '',
-      coord: columns.coord >= 0 ? headers[columns.coord] : ''
+      lat: describeColumn(headers, columns.lat),
+      lng: describeColumn(headers, columns.lng),
+      coord: describeColumn(headers, columns.coord),
+      latSample: sampleVal(columns.lat),
+      lngSample: sampleVal(columns.lng),
+      coordSample: sampleVal(columns.coord),
+      detected: state.clients.filter((c) => c.coords).length,
+      total: state.clients.length
     };
     state.demo = false;
     state.filter = 'priority';
@@ -703,9 +763,14 @@
     if (!located.length) {
       const total = clients.length;
       const info = state.coordInfo || {};
-      const detected = [info.lat ? `Latitud = “${info.lat}”` : 'Latitud = (no encontrada)', info.lng ? `Longitud = “${info.lng}”` : 'Longitud = (no encontrada)', info.coord ? `Coordenadas/link = “${info.coord}”` : ''].filter(Boolean).join(' · ');
+      const detected = [
+        info.lat ? `Latitud = “${info.lat}”${info.latSample ? ` (ej. ${info.latSample})` : ''}` : 'Latitud = (no encontrada)',
+        info.lng ? `Longitud = “${info.lng}”${info.lngSample ? ` (ej. ${info.lngSample})` : ''}` : 'Longitud = (no encontrada)',
+        info.coord ? `Coordenadas/link = “${info.coord}”${info.coordSample ? ` (ej. ${info.coordSample})` : ''}` : ''
+      ].filter(Boolean).join(' · ');
+      const global = (info.total && info.detected !== undefined) ? ` En toda la base: ${info.detected} de ${info.total} con coordenadas.` : '';
       message.textContent = total
-        ? `Ninguno de los ${total} clientes de esta selección tiene coordenadas válidas. ${detected ? `Columnas detectadas: ${detected}. ` : ''}Revisa que existan columnas "Latitud" y "Longitud" (o una "Coordenadas"/link de Google Maps) con valores como 19.4326, -99.1332.`
+        ? `Ninguno de los ${total} clientes de esta selección tiene coordenadas válidas.${global} ${detected ? `Columnas detectadas: ${detected}. ` : ''}Revisa que existan columnas "Latitud" y "Longitud" (o una "Coordenadas"/link de Google Maps) con valores como 19.4326, -99.1332.`
         : 'Esta selección no tiene clientes.';
     }
     if (!leafletMap) {
