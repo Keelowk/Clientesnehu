@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f2f3f6">
   <title>Clientes · Mapa Giga</title>
   <meta name="description" content="Clasificación y seguimiento de clientes: visitas, recuperaciones, pendientes y ventas previstas para diciembre.">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261205d">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 </head>
 <body>
@@ -48,7 +48,7 @@
       </section>
 
       <div id="dataView" hidden>
-        <div class="recovery-toolbar"><p>Visitas, recuperaciones y pendientes se guardan en tu Google Sheet.</p><div class="toolbar-actions"><button class="btn-lg ghost" id="addClientBtn" type="button">+ Agregar cliente</button><button class="btn-lg primary" id="saveNowBtn" type="button">Guardar ahora</button></div></div>
+        <div class="recovery-toolbar"><p>Los datos del cliente, visitas, recuperaciones y pendientes se guardan en tu Google Sheet.</p><div class="toolbar-actions"><button class="btn-lg ghost" id="addClientBtn" type="button">+ Agregar cliente</button><button class="btn-lg primary" id="saveNowBtn" type="button">Guardar ahora</button></div></div>
         <section class="stats" id="stats" aria-label="Resumen de cartera"></section>
 
         <div class="focus-note">
@@ -60,7 +60,7 @@
           <span class="search-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
           </span>
-          <input id="searchInput" type="search" placeholder="Buscar cliente, zona o barrio" autocomplete="off" enterkeyhint="search" aria-label="Buscar cliente">
+          <input id="searchInput" type="search" placeholder="Buscar cliente, DNI, zona o barrio" autocomplete="off" enterkeyhint="search" aria-label="Buscar cliente">
           <button class="clear" id="clearSearch" type="button" hidden aria-label="Limpiar búsqueda">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
@@ -98,6 +98,6 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="app.js?v=20261205c"></script>
+  <script src="app.js?v=20261205d"></script>
 </body>
 </html>

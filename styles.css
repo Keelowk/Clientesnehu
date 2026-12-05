@@ -771,6 +771,11 @@ main {
   padding: 0;
 }
 
+.btn.edit {
+  flex: 0 0 auto;
+  padding: 0 10px;
+}
+
 .btn:disabled {
   cursor: default;
   opacity: 0.42;

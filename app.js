@@ -13,6 +13,7 @@
   const GOOGLE_SHEET_ID = '147ULS4OudZNvdMZ4MhIJ4-oJXBYwXNTskMUf5fhNLUI';
   const MAP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
   const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+  const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
   const normalize = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
   function escapeHTML(value) {
@@ -132,9 +133,13 @@
 
   const COLUMN_ALIASES = {
     name: ['cliente', 'nombre cliente', 'nombre', 'nombrerazonsocial', 'nombre razon social', 'razon social', 'client'],
+    dni: ['dni', 'documento', 'dni cliente', 'doc'],
+    ruc: ['ruc', 'ruc cliente'],
     zone: ['zona', 'barrio', 'sector', 'ubicacion'],
     address: ['direccion', 'dirección', 'domicilio', 'direccion cliente', 'address'],
     locality: ['localidad', 'distrito', 'ciudad', 'provincia', 'departamento'],
+    lastPurchase: ['ultimo mes de compra', 'último mes de compra', 'ultima compra', 'ultimo mes compra', 'última compra'],
+    status: ['estado', 'estado cliente', 'estatus', 'situacion', 'situación'],
     packages: ['paquetes', 'volumen', 'cantidad paquetes', 'total paquetes', 'compras paquetes', 'piezas', 'giga'],
     unitPrice: ['p u', 'p.u.', 'precio unitario', 'precio por unidad', 'precio paquete', 'precio por paquete'],
     lat: ['latitud', 'latitude', 'lat', 'coord y', 'coordenada y', 'coordenada lat', 'geo lat'],
@@ -373,9 +378,13 @@
     const recoveryValue = (column) => column >= 0 ? row[column] : undefined;
     const savedFlag = (column) => /^(si|yes|true|1)$/i.test(normalize(recoveryValue(column)));
     const name = String(row[columns.name] ?? '').trim();
+    const dni = columns.dni >= 0 ? String(row[columns.dni] ?? '').trim() : '';
+    const ruc = columns.ruc >= 0 ? String(row[columns.ruc] ?? '').trim() : '';
     const zone = columns.zone >= 0 ? String(row[columns.zone] ?? '').trim() : '';
     const address = columns.address >= 0 ? String(row[columns.address] ?? '').trim() : '';
     const locality = columns.locality >= 0 ? String(row[columns.locality] ?? '').trim() : '';
+    const lastPurchase = columns.lastPurchase >= 0 ? String(row[columns.lastPurchase] ?? '').trim() : '';
+    const status = columns.status >= 0 ? String(row[columns.status] ?? '').trim() : '';
     const packages = columns.packages >= 0 ? parseNumber(row[columns.packages]) : null;
     const sep = columns.sep >= 0 ? monthValue(row[columns.sep]) : null;
     const oct = columns.oct >= 0 ? monthValue(row[columns.oct]) : null;
@@ -384,9 +393,13 @@
     return {
       id: `${index}-${name}`,
       name: name || `Cliente ${index + 1}`,
+      dni,
+      ruc,
       zone,
       address,
       locality,
+      lastPurchase,
+      status,
       packages,
       unitPrice,
       sep,
@@ -636,7 +649,13 @@
   function clientRowValue(client, key) {
     const map = {
       name: client.name,
+      dni: sheetText(client.dni ?? ''),
+      ruc: sheetText(client.ruc ?? ''),
+      address: client.address ?? '',
+      lastPurchase: client.lastPurchase ?? '',
+      locality: client.locality ?? '',
       zone: client.zone,
+      status: client.status ?? '',
       packages: client.packages ?? '',
       unitPrice: client.unitPrice ?? '',
       sep: client.sep ?? '',
@@ -681,7 +700,7 @@
     const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
     Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = resolveColumn(headers, aliases[0], aliases); });
 
-    const preferred = { name: 'Cliente', zone: 'Zona', packages: 'Paquetes', unitPrice: 'P.U.', sep: 'Septiembre', oct: 'Octubre', nov: 'Noviembre', lat: 'Latitud', lng: 'Longitud', visited: 'Visitado', recovered: 'Recuperado', priorityPinned: 'Prioridad manual', pending: 'Pendientes', saleQuantity: 'Cantidad a vender diciembre', currentPrice: 'Precio actual diciembre' };
+    const preferred = { name: 'Cliente', dni: 'DNI', ruc: 'RUC', address: 'Dirección', lastPurchase: 'Último mes de compra', locality: 'Localidad', zone: 'Zona', status: 'Estado', packages: 'Paquetes', unitPrice: 'P.U.', sep: 'Septiembre', oct: 'Octubre', nov: 'Noviembre', lat: 'Latitud', lng: 'Longitud', visited: 'Visitado', recovered: 'Recuperado', priorityPinned: 'Prioridad manual', pending: 'Pendientes', saleQuantity: 'Cantidad a vender diciembre', currentPrice: 'Precio actual diciembre' };
     const updates = [];
     const ensureColumn = (key, aliases) => {
       let index = columns[key];
@@ -692,7 +711,13 @@
     };
     // Ensure core columns exist (keep existing mapping where found).
     ensureColumn('name', ['cliente', 'nombre cliente', 'nombre']);
+    ensureColumn('dni', ['dni', 'documento']);
+    ensureColumn('ruc', ['ruc']);
+    ensureColumn('address', ['direccion', 'domicilio']);
+    ensureColumn('lastPurchase', ['ultimo mes de compra', 'ultima compra']);
+    ensureColumn('locality', ['localidad', 'distrito']);
     ensureColumn('zone', ['zona', 'barrio', 'sector', 'ubicacion']);
+    ensureColumn('status', ['estado', 'estatus']);
     ensureColumn('packages', ['paquetes', 'cantidad paquetes', 'total paquetes']);
     ensureColumn('unitPrice', ['p u', 'precio unitario']);
     ensureColumn('sep', ['septiembre', 'sep']);
@@ -709,7 +734,13 @@
 
     const newClient = {
       name,
+      dni: read('dni'),
+      ruc: read('ruc'),
+      address: read('address'),
+      lastPurchase: read('lastPurchase'),
+      locality: read('locality'),
       zone: read('zone'),
+      status: read('status'),
       packages: parseOptional('packages'),
       unitPrice: parseOptional('unitPrice'),
       sep: parseOptional('sep'),
@@ -737,6 +768,182 @@
     await loadGoogleSheet();
   }
 
+  function selectOptions(values, current) {
+    const list = values.slice();
+    if (current && !list.some((option) => normalize(option) === normalize(current))) list.push(current);
+    return ['<option value="">—</option>']
+      .concat(list.map((option) => `<option value="${escapeHTML(option)}"${normalize(option) === normalize(current) ? ' selected' : ''}>${escapeHTML(option)}</option>`))
+      .join('');
+  }
+
+  function localityOptions(current) { return selectOptions(['Callería', 'Yarinacocha', 'Manantay', 'Campoverde'], current); }
+  function statusOptions(current) { return selectOptions(['Activo', 'Inactivo'], current); }
+  function formValue(value) { return value === true ? 'Sí' : value === false ? 'No' : (value ?? ''); }
+  function sheetText(value) { return /^0\d+$/.test(String(value ?? '')) ? `'${value}` : value; }
+
+  async function updateClientInSheet(client, form) {
+    if (state.source !== 'Google Sheets' || state.demo) throw new Error('Conecta la hoja de Google antes de editar clientes.');
+    if (!client.sheetRow) throw new Error('No se pudo ubicar la fila de este cliente. Vuelve a cargar la hoja.');
+    const read = (name) => String(form.elements[name]?.value ?? '').trim();
+    const name = read('name');
+    if (!name) throw new Error('Escribe el nombre del cliente.');
+    const duplicate = state.clients.find((item) => item.id !== client.id && normalize(item.name) === normalize(name));
+    if (duplicate && !window.confirm(`Ya existe "${duplicate.name}" en la lista. ¿Quieres guardar de todos modos?`)) return;
+    const latText = read('lat');
+    const lngText = read('lng');
+    const lat = latText === '' ? '' : parseNumber(latText);
+    const lng = lngText === '' ? '' : parseNumber(lngText);
+    if ((latText === '') !== (lngText === '')) throw new Error('Si agregas coordenadas, indica latitud y longitud.');
+    if (lat !== '' && (lat === null || lat < -90 || lat > 90)) throw new Error('La latitud debe estar entre -90 y 90.');
+    if (lng !== '' && (lng === null || lng < -180 || lng > 180)) throw new Error('La longitud debe estar entre -180 y 180.');
+
+    await googleAccessToken({ interactive: true });
+    const result = await sheetRequest(sheetRange(state.sheetTitle, 'A1:AZ'));
+    const values = result.values || [];
+    const headerIndex = findHeaderRowIndex(values);
+    if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados en la hoja.');
+    const maxCols = values.reduce((max, row) => Math.max(max, row.length), values[headerIndex].length);
+    const headerRow = values[headerIndex];
+    const headers = Array.from({ length: maxCols }, (_, index) => String(headerRow[index] || '').trim());
+    const columns = detectColumns(headers, values.slice(headerIndex + 1));
+    const preferred = { name: 'Cliente', dni: 'DNI', ruc: 'RUC', address: 'Dirección', lastPurchase: 'Último mes de compra', locality: 'Localidad', zone: 'Zona', status: 'Estado', packages: 'Paquetes', unitPrice: 'P.U.', sep: 'Septiembre', oct: 'Octubre', nov: 'Noviembre', lat: 'Latitud', lng: 'Longitud', visited: 'Visitado', recovered: 'Recuperado', priorityPinned: 'Prioridad manual', pending: 'Pendientes', saleQuantity: 'Cantidad a vender diciembre', currentPrice: 'Precio actual diciembre' };
+    const updates = [];
+    const rowIndex = client.sheetRow - 1;
+    const currentRow = Array.isArray(values[rowIndex]) ? values[rowIndex] : [];
+    const rowName = columns.name >= 0 ? String(currentRow[columns.name] ?? '').trim() : '';
+    if (rowName && normalize(rowName) !== normalize(client.name)) throw new Error('La fila de este cliente cambió en la hoja. Vuelve a cargarla antes de editar.');
+    const ensureColumn = (key, aliases) => {
+      let index = columns[key];
+      if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
+      if (index < 0) {
+        index = headers.length;
+        headers.push(preferred[key]);
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] });
+      }
+      columns[key] = index;
+      return index;
+    };
+    const cellValues = {
+      name,
+      dni: read('dni'),
+      ruc: read('ruc'),
+      address: read('address'),
+      lastPurchase: read('lastPurchase'),
+      locality: read('locality'),
+      zone: read('zone'),
+      status: read('status'),
+      packages: read('packages'),
+      unitPrice: read('unitPrice'),
+      sep: read('sep'),
+      oct: read('oct'),
+      nov: read('nov'),
+      lat: lat === '' ? '' : lat,
+      lng: lng === '' ? '' : lng,
+      visited: form.elements.visited?.checked ? 'Sí' : 'No',
+      recovered: form.elements.recovered?.checked ? 'Sí' : 'No',
+      priorityPinned: form.elements.priorityPinned?.checked ? 'Sí' : 'No',
+      pending: read('pending'),
+      saleQuantity: read('saleQuantity'),
+      currentPrice: read('currentPrice')
+    };
+    Object.keys(preferred).forEach((key) => {
+      const index = ensureColumn(key, [preferred[key]]);
+      const nextValue = cellValues[key] ?? '';
+      const currentValue = currentRow[index] ?? '';
+      if (String(currentValue).trim() !== String(nextValue).trim()) {
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${client.sheetRow}`), values: [[nextValue]] });
+      }
+    });
+    if (updates.length) await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
+
+    client.name = name;
+    client.dni = cellValues.dni;
+    client.ruc = cellValues.ruc;
+    client.address = cellValues.address;
+    client.lastPurchase = cellValues.lastPurchase;
+    client.locality = cellValues.locality;
+    client.zone = cellValues.zone;
+    client.status = cellValues.status;
+    client.packages = parseNumber(cellValues.packages);
+    client.unitPrice = parseNumber(cellValues.unitPrice);
+    client.sep = monthValue(cellValues.sep);
+    client.oct = monthValue(cellValues.oct);
+    client.nov = monthValue(cellValues.nov);
+    client.coords = (lat !== '' && lng !== '') ? { lat, lng } : null;
+    client.visited = Boolean(form.elements.visited?.checked);
+    client.recovered = Boolean(form.elements.recovered?.checked);
+    client.priorityPinned = Boolean(form.elements.priorityPinned?.checked);
+    client.pending = cellValues.pending;
+    client.saleQuantity = cellValues.saleQuantity === '' ? '' : parseNumber(cellValues.saleQuantity);
+    client.currentPrice = cellValues.currentPrice === '' ? '' : parseNumber(cellValues.currentPrice);
+    client.central = isCentral(client.zone);
+    client.missing = !client.name || !client.zone || client.packages === null;
+    classify(state.clients);
+    closeSheet();
+    render();
+    toast('Cliente actualizado en la hoja');
+  }
+
+  function showEditClientForm(id) {
+    const client = state.clients.find((item) => item.id === id);
+    if (!client) return;
+    if (state.source !== 'Google Sheets' || state.demo || !client.sheetRow) {
+      openSheet(`<h2>Editar cliente</h2><p class="sheet-sub">Para editar un cliente, primero conecta y carga tu hoja de Google. Los cambios se guardan en la fila de ese cliente.</p><div class="sheet-actions"><button class="btn-lg primary" id="editNeedLoad" type="button">Conectar y cargar hoja</button><button class="btn-lg ghost" id="editClose" type="button">Cerrar</button></div>`);
+      $('#editNeedLoad').addEventListener('click', loadGoogleSheet);
+      $('#editClose').addEventListener('click', closeSheet);
+      return;
+    }
+    openSheet(`<h2>Editar cliente</h2><p class="sheet-sub">Corrige los datos de este cliente. Se actualizará su fila en la hoja; el nombre es obligatorio.</p>
+      <form id="editClientForm" class="add-form">
+        <div class="field"><label for="editName">Nombre <span class="req">*</span></label><input id="editName" name="name" required maxlength="120" value="${escapeHTML(client.name)}"></div>
+        <div class="form-grid">
+          <div class="field"><label for="editDni">DNI</label><input id="editDni" name="dni" maxlength="20" inputmode="numeric" value="${escapeHTML(client.dni)}"></div>
+          <div class="field"><label for="editRuc">RUC</label><input id="editRuc" name="ruc" maxlength="20" inputmode="numeric" value="${escapeHTML(client.ruc)}"></div>
+        </div>
+        <div class="field"><label for="editAddress">Dirección</label><input id="editAddress" name="address" maxlength="200" value="${escapeHTML(client.address)}"></div>
+        <div class="form-grid">
+          <div class="field"><label for="editLastPurchase">Último mes de compra</label><input id="editLastPurchase" name="lastPurchase" maxlength="60" value="${escapeHTML(client.lastPurchase)}"></div>
+          <div class="field"><label for="editLocality">Localidad</label><select id="editLocality" name="locality">${localityOptions(client.locality)}</select></div>
+          <div class="field"><label for="editZone">Zona / barrio</label><input id="editZone" name="zone" maxlength="120" value="${escapeHTML(client.zone)}"></div>
+          <div class="field"><label for="editStatus">Estado</label><select id="editStatus" name="status">${statusOptions(client.status)}</select></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label for="editPackages">Paquetes</label><input id="editPackages" name="packages" type="number" min="0" step="any" value="${escapeHTML(client.packages ?? '')}"></div>
+          <div class="field"><label for="editUnitPrice">P.U.</label><input id="editUnitPrice" name="unitPrice" type="number" min="0" step="any" value="${escapeHTML(client.unitPrice ?? '')}"></div>
+          <div class="field"><label for="editSep">Septiembre</label><input id="editSep" name="sep" inputmode="decimal" value="${escapeHTML(formValue(client.sep))}"></div>
+          <div class="field"><label for="editOct">Octubre</label><input id="editOct" name="oct" inputmode="decimal" value="${escapeHTML(formValue(client.oct))}"></div>
+          <div class="field"><label for="editNov">Noviembre</label><input id="editNov" name="nov" inputmode="decimal" value="${escapeHTML(formValue(client.nov))}"></div>
+          <div class="field"><label for="editSaleQty">Cantidad a vender dic.</label><input id="editSaleQty" name="saleQuantity" type="number" min="0" step="any" value="${escapeHTML(client.saleQuantity ?? '')}"></div>
+          <div class="field"><label for="editCurrentPrice">Precio actual dic.</label><input id="editCurrentPrice" name="currentPrice" type="number" min="0" step="any" value="${escapeHTML(client.currentPrice ?? '')}"></div>
+          <div class="field"><label for="editLat">Latitud</label><input id="editLat" name="lat" type="number" step="any" value="${escapeHTML(client.coords?.lat ?? '')}"></div>
+          <div class="field"><label for="editLng">Longitud</label><input id="editLng" name="lng" type="number" step="any" value="${escapeHTML(client.coords?.lng ?? '')}"></div>
+        </div>
+        <div class="field"><label for="editPending">Pendientes</label><textarea id="editPending" name="pending" rows="2">${escapeHTML(client.pending ?? '')}</textarea></div>
+        <div class="add-checks">
+          <label class="visit-check"><input type="checkbox" name="visited" ${client.visited ? 'checked' : ''}> Visitado</label>
+          <label class="recovered-check"><input type="checkbox" name="recovered" ${client.recovered ? 'checked' : ''}> Recuperado</label>
+          <label class="visit-check"><input type="checkbox" name="priorityPinned" ${client.priorityPinned ? 'checked' : ''}> Mantener en prioridad</label>
+        </div>
+        <p class="sheet-note">Se actualizará la fila ${client.sheetRow} de la hoja. Si falta alguna columna, la app la crea al final.</p>
+        <div class="sheet-actions"><button class="btn-lg primary" id="editClientSubmit" type="submit">Guardar cambios</button><button class="btn-lg ghost" id="editClientCancel" type="button">Cancelar</button></div>
+      </form>`);
+    $('#editClientCancel').addEventListener('click', closeSheet);
+    $('#editClientForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = $('#editClientSubmit');
+      submit.disabled = true;
+      submit.textContent = 'Guardando…';
+      try {
+        await updateClientInSheet(client, event.target);
+        if (!$('#sheetBackdrop').hidden) { submit.disabled = false; submit.textContent = 'Guardar cambios'; }
+      } catch (error) {
+        submit.disabled = false;
+        submit.textContent = 'Guardar cambios';
+        showGoogleError(error, 'No se pudo guardar el cliente');
+      }
+    });
+  }
+
   function showAddClientForm() {
     if (state.source !== 'Google Sheets' || state.demo) {
       openSheet(`<h2>Agregar cliente</h2><p class="sheet-sub">Primero conecta y carga tu hoja de Google. Así el cliente nuevo se guarda directamente ahí.</p><div class="sheet-actions"><button class="btn-lg primary" id="addNeedLoad" type="button">Conectar y cargar hoja</button><button class="btn-lg ghost" id="googleClose" type="button">Cerrar</button></div>`);
@@ -747,7 +954,17 @@
     openSheet(`<h2>Agregar cliente</h2><p class="sheet-sub">Se agregará una fila nueva al final de tu Google Sheet. Solo el nombre es obligatorio; lo demás puedes dejarlo vacío.</p>
       <form id="addClientForm" class="add-form">
         <div class="field"><label for="addName">Nombre <span class="req">*</span></label><input id="addName" name="name" required maxlength="120" placeholder="Ej. Abarrotes Lupita"></div>
-        <div class="field"><label for="addZone">Zona / barrio</label><input id="addZone" name="zone" maxlength="120" placeholder="Ej. Centro"></div>
+        <div class="form-grid">
+          <div class="field"><label for="addDni">DNI</label><input id="addDni" name="dni" maxlength="20" inputmode="numeric" placeholder="Ej. 12345678"></div>
+          <div class="field"><label for="addRuc">RUC</label><input id="addRuc" name="ruc" maxlength="20" inputmode="numeric" placeholder="Ej. 20123456789"></div>
+        </div>
+        <div class="field"><label for="addAddress">Dirección</label><input id="addAddress" name="address" maxlength="200" placeholder="Ej. Av. Principal 123"></div>
+        <div class="form-grid">
+          <div class="field"><label for="addLastPurchase">Último mes de compra</label><input id="addLastPurchase" name="lastPurchase" maxlength="60" placeholder="Ej. Noviembre"></div>
+          <div class="field"><label for="addLocality">Localidad</label><select id="addLocality" name="locality">${localityOptions('')}</select></div>
+          <div class="field"><label for="addZone">Zona / barrio</label><input id="addZone" name="zone" maxlength="120" placeholder="Ej. Centro"></div>
+          <div class="field"><label for="addStatus">Estado</label><select id="addStatus" name="status">${statusOptions('')}</select></div>
+        </div>
         <div class="form-grid">
           <div class="field"><label for="addPackages">Paquetes</label><input id="addPackages" name="packages" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addUnitPrice">P.U.</label><input id="addUnitPrice" name="unitPrice" type="number" min="0" step="any" placeholder="0"></div>
@@ -766,7 +983,7 @@
           <label class="recovered-check"><input type="checkbox" name="recovered"> Recuperado</label>
           <label class="visit-check"><input type="checkbox" name="priorityPinned"> Mantener en prioridad</label>
         </div>
-        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. Si falta “Zona” u otra columna, la app la crea al final.</p>
+        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. Si falta alguna columna (por ejemplo, Estado), la app la crea al final.</p>
         <div class="sheet-actions"><button class="btn-lg primary" id="addClientSubmit" type="submit">Guardar cliente en la hoja</button><button class="btn-lg ghost" id="addClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#addClientCancel').addEventListener('click', closeSheet);
@@ -792,8 +1009,10 @@
       const submit = $('#addClientSubmit');
       submit.disabled = true;
       submit.textContent = 'Guardando…';
-      try { await addClientToSheet(event.target); }
-      catch (error) {
+      try {
+        await addClientToSheet(event.target);
+        if (!$('#sheetBackdrop').hidden) { submit.disabled = false; submit.textContent = 'Guardar cliente en la hoja'; }
+      } catch (error) {
         submit.disabled = false;
         submit.textContent = 'Guardar cliente en la hoja';
         showGoogleError(error, 'No se pudo agregar el cliente');
@@ -875,6 +1094,7 @@
     const tags = [];
     if (client.central) tags.push('<span class="tag blue">Zona céntrica</span>');
     else if (client.zone) tags.push(`<span class="tag gray">${escapeHTML(client.zone)}</span>`);
+    if (client.status) tags.push(`<span class="tag ${normalize(client.status).startsWith('inactivo') ? 'gray' : 'green'}">${escapeHTML(client.status)}</span>`);
     if (client.priority) tags.push('<span class="tag coral">Prioridad</span>');
     if (hasPurchase(client.sep) || hasPurchase(client.oct)) tags.push(`<span class="tag gray">Compró en ${[hasPurchase(client.sep) ? 'sep.' : '', hasPurchase(client.oct) ? 'oct.' : ''].filter(Boolean).join(' y ')}</span>`);
     else tags.push('<span class="tag coral">Sin compra sep–oct</span>');
@@ -886,9 +1106,9 @@
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${client.coords.lat},${client.coords.lng}`)}`
       : (client.mapsUrl || (addressQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressQuery)}` : ''));
     const mapLabel = client.coords || client.mapsUrl ? 'Abrir en Maps' : (addressQuery ? 'Buscar en Maps' : 'Sin dirección');
-    const searchable = normalize(`${client.name} ${client.zone} ${client.address} ${client.locality}`);
+    const searchable = normalize(`${client.name} ${client.zone} ${client.address} ${client.locality} ${client.dni} ${client.ruc}`);
     return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''} ${client.december ? 'is-december' : ''}" data-search="${escapeHTML(searchable)}">
-      <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML(client.zone || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
+      <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML([client.zone, client.locality].filter(Boolean).join(' · ') || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
       <div class="tags">${tags.join('')}</div>
       <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonth(client.sep)}</strong></div><div><span>Octubre</span><strong>${displayMonth(client.oct)}</strong></div><div><span>Noviembre</span><strong>${displayMonth(client.nov)}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
       <div class="recovery-panel">
@@ -899,7 +1119,7 @@
         <label>Cantidad a vender en diciembre<input type="number" min="0" step="any" data-sale-quantity="${escapeHTML(client.id)}" value="${escapeHTML(client.saleQuantity ?? '')}" placeholder="Cantidad"></label>
         <label>Precio actual de diciembre<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
       </div>
-      <div class="card-actions"><a class="btn primary ${mapHref ? '' : 'disabled'}" ${mapHref ? `href="${mapHref}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true" tabindex="-1"'}>${MAP_ICON}<span>${mapLabel}</span></a><button class="btn copy" type="button" data-copy="${escapeHTML(mapHref)}" ${mapHref ? '' : 'disabled'} aria-label="Copiar enlace de Google Maps" title="Copiar enlace">${COPY_ICON}</button></div>
+      <div class="card-actions"><a class="btn primary ${mapHref ? '' : 'disabled'}" ${mapHref ? `href="${mapHref}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true" tabindex="-1"'}>${MAP_ICON}<span>${mapLabel}</span></a><button class="btn edit" type="button" data-edit="${escapeHTML(client.id)}">${EDIT_ICON}<span>Editar</span></button><button class="btn copy" type="button" data-copy="${escapeHTML(mapHref)}" ${mapHref ? '' : 'disabled'} aria-label="Copiar enlace de Google Maps" title="Copiar enlace">${COPY_ICON}</button></div>
     </article>`;
   }
 
@@ -916,7 +1136,7 @@
         : state.filter === 'visited' ? client.visited
         : state.filter === 'recovered' ? client.recovered
         : Boolean(client.pending?.trim()));
-      return matchesFilter && (!query || normalize(`${client.name} ${client.zone} ${client.address} ${client.locality}`).includes(query));
+      return matchesFilter && (!query || normalize(`${client.name} ${client.zone} ${client.address} ${client.locality} ${client.dni} ${client.ruc}`).includes(query));
     });
     list.sort((a, b) => {
       if (state.sort === 'packages') return (b.packages ?? -1) - (a.packages ?? -1);
@@ -1036,6 +1256,8 @@
     document.addEventListener('click', async (event) => {
       const filterButton = event.target.closest('[data-filter]');
       if (filterButton) selectFilter(filterButton.dataset.filter);
+      const editButton = event.target.closest('[data-edit]');
+      if (editButton) showEditClientForm(editButton.dataset.edit);
       const copyButton = event.target.closest('[data-copy]');
       if (copyButton && copyButton.dataset.copy) {
         try { await navigator.clipboard.writeText(copyButton.dataset.copy); toast('Enlace de Maps copiado'); }
