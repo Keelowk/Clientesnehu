@@ -149,6 +149,11 @@
     nov: ['noviembre', 'nov']
   };
 
+  // This workbook keeps the unit price in column N (index 13).
+  // "Precio actual de diciembre" updates that same cell. It must not
+  // create another column at the end of the sheet.
+  const UNIT_PRICE_INDEX = 13;
+
   // The real layout of this sheet is:
   //   P = LONGITUD (index 15) and Q = LATITUD (index 16).
   // If those headers are missing, verify that the columns really contain
@@ -237,6 +242,8 @@
         if (columns.lng < 0) columns.lng = content.lng;
       }
     }
+    // P.U. is always column N, even if another header also matches "precio unitario".
+    columns.unitPrice = UNIT_PRICE_INDEX;
     return columns;
   }
 
@@ -265,6 +272,20 @@
     }
     const number = Number(text);
     return Number.isFinite(number) ? number : null;
+  }
+
+  // Send a real number to Sheets. A string like "46.155" with USER_ENTERED
+  // is read as 46155 in a Spanish locale, and the card then shows 46.155.
+  function sheetNumber(value) {
+    if (value === '' || value === null || value === undefined) return '';
+    const number = typeof value === 'number' ? value : parseNumber(value);
+    return number === null ? '' : number;
+  }
+
+  // December's price replaces the P.U. in column N when the user entered one.
+  function unitPriceForSheet(unitPrice, currentPrice) {
+    if (currentPrice !== '' && currentPrice !== null && currentPrice !== undefined) return sheetNumber(currentPrice);
+    return sheetNumber(unitPrice);
   }
 
   // Sheets often stores GPS without the decimal (or shows thousand dots), e.g.
@@ -644,16 +665,35 @@
       const values = result.values || [];
       const headerIndex = findHeaderRowIndex(values);
       if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados.');
-      const headers = values[headerIndex];
-      const fields = [['Visitado', (client) => client.visited ? 'Sí' : 'No'], ['Recuperado', (client) => client.recovered ? 'Sí' : 'No'], ['Prioridad manual', (client) => client.priorityPinned ? 'Sí' : 'No'], ['Pendientes', (client) => client.pending ?? ''], ['Cantidad a vender diciembre', (client) => client.saleQuantity ?? ''], ['Precio actual diciembre', (client) => client.currentPrice ?? '']];
+      const headerRow = values[headerIndex] || [];
+      const width = values.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), headerRow.length);
+      const headers = Array.from({ length: Math.max(width, UNIT_PRICE_INDEX + 1) }, (_, index) => String(headerRow[index] ?? '').trim());
+      const reserved = new Set([UNIT_PRICE_INDEX, 15, 16]);
+      const fields = [['Visitado', (client) => client.visited ? 'Sí' : 'No'], ['Recuperado', (client) => client.recovered ? 'Sí' : 'No'], ['Prioridad manual', (client) => client.priorityPinned ? 'Sí' : 'No'], ['Pendientes', (client) => client.pending ?? ''], ['Cantidad a vender diciembre', (client) => client.saleQuantity ?? '']];
       const updates = [];
       fields.forEach(([title, getValue]) => {
         let column = headers.findIndex((header) => normalize(header) === normalize(title));
-        if (column < 0) { column = headers.length; headers.push(title); }
+        if (column < 0) {
+          column = headers.length;
+          while (reserved.has(column)) column += 1;
+          while (headers.length <= column) headers.push('');
+          headers[column] = title;
+        }
         updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(column)}${headerIndex + 1}`), values: [[title]] });
         state.clients.forEach((client) => { if (client.sheetRow) updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(column)}${client.sheetRow}`), values: [[getValue(client)]] }); });
       });
+      // Precio de diciembre → columna N, solo si el usuario lo cambió en esta sesión.
+      let priceChanged = false;
+      const priced = state.clients.filter((client) => client.sheetRow && client.currentPriceDirty);
+      priced.forEach((client) => {
+        const number = sheetNumber(client.currentPrice);
+        if (number === '') return;
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(UNIT_PRICE_INDEX)}${client.sheetRow}`), values: [[number]] });
+        if (client.unitPrice !== number) { client.unitPrice = number; priceChanged = true; }
+      });
       await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
+      priced.forEach((client) => { client.currentPriceDirty = false; });
+      if (priceChanged) render();
       toast('Seguimiento guardado en Google Sheets');
     } catch (error) { showGoogleError(error, 'No se guardó en la hoja', false); }
   }
@@ -691,7 +731,7 @@
       zone: client.zone,
       status: client.status ?? '',
       packages: client.packages ?? '',
-      unitPrice: client.unitPrice ?? '',
+      unitPrice: sheetNumber(client.unitPrice),
       sep: client.sep ?? '',
       oct: client.oct ?? '',
       nov: client.nov ?? '',
@@ -737,9 +777,16 @@
     const preferred = { name: 'Cliente', dni: 'DNI', ruc: 'RUC', address: 'Dirección', lastPurchase: 'Último mes de compra', locality: 'Localidad', zone: 'Zona', status: 'Estado', packages: 'Paquetes', unitPrice: 'P.U.', sep: 'Septiembre', oct: 'Octubre', nov: 'Noviembre', lat: 'Latitud', lng: 'Longitud', visited: 'Visitado', recovered: 'Recuperado', priorityPinned: 'Prioridad manual', pending: 'Pendientes', saleQuantity: 'Cantidad a vender diciembre', currentPrice: 'Precio actual diciembre' };
     const updates = [];
     const ensureColumn = (key, aliases) => {
+      if (key === 'unitPrice') { columns.unitPrice = UNIT_PRICE_INDEX; return UNIT_PRICE_INDEX; }
       let index = columns[key];
       if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
-      if (index < 0) { index = headers.length; headers.push(preferred[key]); updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] }); }
+      if (index < 0) {
+        index = headers.length;
+        while (index === UNIT_PRICE_INDEX || index === 15 || index === 16) index += 1;
+        while (headers.length < index) headers.push('');
+        headers.push(preferred[key]);
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] });
+      }
       columns[key] = index;
       return index;
     };
@@ -763,7 +810,6 @@
     ensureColumn('priorityPinned', ['prioridad manual']);
     ensureColumn('pending', ['pendientes']);
     ensureColumn('saleQuantity', ['cantidad a vender diciembre']);
-    ensureColumn('currentPrice', ['precio actual diciembre']);
     if (read('lat') !== '' || read('lng') !== '') { ensureColumn('lat', ['latitud', 'lat']); ensureColumn('lng', ['longitud', 'lng', 'lon']); }
 
     const newClient = {
@@ -788,9 +834,11 @@
       saleQuantity: parseOptional('saleQuantity'),
       currentPrice: parseOptional('currentPrice')
     };
+    newClient.unitPrice = unitPriceForSheet(newClient.unitPrice, newClient.currentPrice);
 
-    const row = Array(headers.length).fill('');
+    const row = Array(Math.max(headers.length, UNIT_PRICE_INDEX + 1)).fill('');
     Object.keys(preferred).forEach((key) => {
+      if (key === 'currentPrice') return;
       const index = columns[key];
       if (index >= 0 && index < row.length) row[index] = clientRowValue(newClient, key);
     });
@@ -868,10 +916,13 @@
     const rowName = columns.name >= 0 ? String(currentRow[columns.name] ?? '').trim() : '';
     if (rowName && normalize(rowName) !== normalize(client.name)) throw new Error('La fila de este cliente cambió en la hoja. Vuelve a cargarla antes de editar.');
     const ensureColumn = (key, aliases) => {
+      if (key === 'unitPrice') { columns.unitPrice = UNIT_PRICE_INDEX; return UNIT_PRICE_INDEX; }
       let index = columns[key];
       if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
       if (index < 0) {
         index = headers.length;
+        while (index === UNIT_PRICE_INDEX || index === 15 || index === 16) index += 1;
+        while (headers.length < index) headers.push('');
         headers.push(preferred[key]);
         updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] });
       }
@@ -901,7 +952,11 @@
       saleQuantity: read('saleQuantity'),
       currentPrice: read('currentPrice')
     };
+    const loadedPrice = client.currentPrice ?? '';
+    const priceChanged = String(cellValues.currentPrice) !== String(loadedPrice === null ? '' : loadedPrice);
+    cellValues.unitPrice = priceChanged ? unitPriceForSheet(cellValues.unitPrice, cellValues.currentPrice) : sheetNumber(cellValues.unitPrice);
     Object.keys(preferred).forEach((key) => {
+      if (key === 'currentPrice') return;
       const index = ensureColumn(key, [preferred[key]]);
       const nextValue = cellValues[key] ?? '';
       const currentValue = currentRow[index] ?? '';
@@ -979,7 +1034,7 @@
           <label class="recovered-check"><input type="checkbox" name="recovered" ${client.recovered ? 'checked' : ''}> Recuperado</label>
           <label class="visit-check"><input type="checkbox" name="priorityPinned" ${client.priorityPinned ? 'checked' : ''}> Mantener en prioridad</label>
         </div>
-        <p class="sheet-note">Se actualizará la fila ${client.sheetRow} de la hoja. Si falta alguna columna, la app la crea al final.</p>
+        <p class="sheet-note">Se actualizará la fila ${client.sheetRow} de la hoja. El P.U. y el precio de diciembre se guardan en la columna N. Si falta otra columna, la app la crea al final.</p>
         <div class="sheet-actions"><button class="btn-lg primary" id="editClientSubmit" type="submit">Guardar cambios</button><button class="btn-lg ghost" id="editClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#editClientCancel').addEventListener('click', closeSheet);
@@ -1038,7 +1093,7 @@
           <label class="recovered-check"><input type="checkbox" name="recovered"> Recuperado</label>
           <label class="visit-check"><input type="checkbox" name="priorityPinned"> Mantener en prioridad</label>
         </div>
-        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. Si falta alguna columna (por ejemplo, Estado), la app la crea al final.</p>
+        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. El P.U. y el precio de diciembre se guardan en la columna N. Si falta otra columna (por ejemplo, Estado), la app la crea al final.</p>
         <div class="sheet-actions"><button class="btn-lg primary" id="addClientSubmit" type="submit">Guardar cliente en la hoja</button><button class="btn-lg ghost" id="addClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#addClientCancel').addEventListener('click', closeSheet);
@@ -1084,8 +1139,9 @@
 
   function applySheetData(headers, rows, source, table = null) {
     const columns = table && table.columns ? table.columns : detectColumns(headers, rows);
-    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'], currentPrice: ['Precio actual diciembre'] };
+    const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'] };
     Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = findHeader(headers, aliases); });
+    columns.currentPrice = UNIT_PRICE_INDEX;
     if (columns.name < 0) columns.name = 0;
     state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
     state.source = source;
@@ -1337,9 +1393,14 @@
       if (input.dataset.priority) { client.priorityPinned = input.checked; classify(state.clients); }
       if (input.dataset.pending) client.pending = input.value;
       if (input.dataset.saleQuantity) client.saleQuantity = input.value === '' ? '' : parseNumber(input.value);
-      if (input.dataset.currentPrice) client.currentPrice = input.value === '' ? '' : parseNumber(input.value);
+      if (input.dataset.currentPrice) {
+        client.currentPrice = input.value === '' ? '' : parseNumber(input.value);
+        client.currentPriceDirty = true;
+        const number = sheetNumber(client.currentPrice);
+        if (number !== '') client.unitPrice = number;
+      }
       saveRecovery();
-      if (input.type === 'checkbox') render();
+      if (input.type === 'checkbox' || input.dataset.currentPrice) render();
     });
   }
 
