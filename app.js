@@ -810,7 +810,28 @@
       .join('');
   }
 
-  function localityOptions(current) { return selectOptions(['Callería', 'Yarinacocha', 'Manantay', 'Campoverde'], current); }
+  const LOCALITY_BASE = [
+    'Callería', 'Yarinacocha', 'Manantay', 'Campoverde',
+    'Yuyapichis', 'Puerto Inca', 'Neshuya', 'Curimaná',
+    'San Alejandro', 'Codo del Pozuzo', 'Pillco Marca', 'Contamana',
+    'Varios'
+  ];
+
+  function localityOptions(current) {
+    const fromSheet = (state.clients || [])
+      .map((client) => String(client.locality || '').trim())
+      .filter(Boolean);
+    const seen = new Set();
+    const list = [];
+    LOCALITY_BASE.concat(fromSheet).forEach((value) => {
+      const key = normalize(value);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      list.push(value);
+    });
+    list.sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+    return selectOptions(list, current);
+  }
   function statusOptions(current) { return selectOptions(['Activo', 'Inactivo'], current); }
   function formValue(value) { return value === true ? 'Sí' : value === false ? 'No' : (value ?? ''); }
   function sheetText(value) { return /^0\d+$/.test(String(value ?? '')) ? `'${value}` : value; }
