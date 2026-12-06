@@ -164,15 +164,17 @@
       if (!lngRaw && !latRaw) continue;
       checked += 1;
       if (/[.,]\d+/.test(lngRaw) || /[.,]\d+/.test(latRaw)) decimals += 1;
-      const lng = parseNumber(lngRaw);
-      const lat = parseNumber(latRaw);
+      const lng = repairGeoNumber(lngRaw, 'lng');
+      const lat = repairGeoNumber(latRaw, 'lat');
       if (lat === null || lng === null) continue;
       if (Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
       if (lat === 0 && lng === 0) continue;
       valid += 1;
     }
-    if (checked < 1 || valid < 1 || decimals < 1) return null;
+    // Accept oversized integers that repairGeoNumber can fix (no visible decimal required).
+    if (checked < 1 || valid < 1) return null;
     if (valid / checked < 0.25) return null;
+    if (decimals < 1 && valid < Math.min(5, checked)) return null;
     return { lat: 16, lng: 15 };
   }
 
@@ -248,6 +250,7 @@
     if (!text || !/\d/.test(text)) return null;
     const hasComma = text.includes(',');
     const hasDot = text.includes('.');
+    const dotCount = (text.match(/\./g) || []).length;
     if (hasComma && hasDot) {
       // The last separator is the decimal one: "1.234,56" / "1,234.56".
       if (text.lastIndexOf(',') > text.lastIndexOf('.')) text = text.slice(0, text.lastIndexOf(',')).replace(/[.,]/g, '') + '.' + text.slice(text.lastIndexOf(',') + 1);
@@ -256,9 +259,40 @@
       // Decimal comma ("-74,537841") or thousands: keep the last comma as decimal.
       const last = text.lastIndexOf(',');
       text = text.slice(0, last).replace(/,/g, '') + '.' + text.slice(last + 1);
+    } else if (hasDot && dotCount > 1) {
+      // Spanish/Sheets thousand dots: "-74.537.841" → "-74537841"
+      text = text.replace(/\./g, '');
     }
     const number = Number(text);
     return Number.isFinite(number) ? number : null;
+  }
+
+  // Sheets often stores GPS without the decimal (or shows thousand dots), e.g.
+  // -74537841 for -74.537841 and -8378469… for -8.378…. Rebuild the decimal.
+  function repairGeoNumber(value, axis) {
+    const raw = parseNumber(value);
+    if (raw === null || raw === 0) return null;
+    const maxAbs = axis === 'lat' ? 90 : 180;
+    if (Math.abs(raw) <= maxAbs) return raw;
+
+    const neg = raw < 0;
+    const digits = String(Math.abs(raw)).replace(/\D/g, '').replace(/^0+/, '') || '0';
+    if (digits === '0') return null;
+
+    // Prefer 1 integer digit for lat (Pucallpa ~-8) and 2 for lng (~-74).
+    const preferred = axis === 'lat' ? [1, 2] : [2, 3, 1];
+    for (const intDigits of preferred) {
+      if (digits.length <= intDigits) continue;
+      const candidate = Number(`${neg ? '-' : ''}${digits.slice(0, intDigits)}.${digits.slice(intDigits)}`);
+      if (!Number.isFinite(candidate)) continue;
+      if (Math.abs(candidate) > maxAbs || Math.abs(candidate) < 0.1) continue;
+      return candidate;
+    }
+
+    let scaled = raw;
+    for (let i = 0; i < 18 && Math.abs(scaled) > maxAbs; i += 1) scaled /= 10;
+    if (Math.abs(scaled) > maxAbs || Math.abs(scaled) < 0.1) return null;
+    return scaled;
   }
 
   function hasPurchase(value) {
@@ -320,8 +354,8 @@
   function coordinates(row, columns) {
     // 1) Separate lat/lng columns
     if (columns.lat >= 0 && columns.lng >= 0) {
-      const lat = parseNumber(row[columns.lat]);
-      const lng = parseNumber(row[columns.lng]);
+      const lat = repairGeoNumber(row[columns.lat], 'lat');
+      const lng = repairGeoNumber(row[columns.lng], 'lng');
       const direct = asLatLng(lat, lng);
       if (direct) return direct;
       // Some sheets put the full "lat,lng" pair in one of these columns.
@@ -354,8 +388,8 @@
     }
     // 6) Final fallback: the known positional layout P (lng) / Q (lat), in case
     // columns could not be detected from the headers.
-    const positionalLng = parseNumber(row[15]);
-    const positionalLat = parseNumber(row[16]);
+    const positionalLng = repairGeoNumber(row[15], 'lng');
+    const positionalLat = repairGeoNumber(row[16], 'lat');
     if (positionalLat !== null && positionalLng !== null) {
       const coords = asLatLng(positionalLat, positionalLng);
       if (coords) return coords;
@@ -1037,13 +1071,20 @@
     state.sheetTitle = table?.title || '';
     state.headers = headers;
     const sampleRow = rows.find((row) => Object.keys(row).some((k) => k !== '__sheetRow' && String(row[k] ?? '').trim())) || {};
-    const sampleVal = (idx) => idx >= 0 ? String(sampleRow[idx] ?? '').trim().slice(0, 30) : '';
+    const sampleVal = (idx, axis) => {
+      if (idx < 0) return '';
+      const raw = String(sampleRow[idx] ?? '').trim();
+      if (!raw) return '';
+      if (!axis) return raw.slice(0, 30);
+      const fixed = repairGeoNumber(sampleRow[idx], axis);
+      return fixed !== null ? String(fixed).slice(0, 30) : raw.slice(0, 30);
+    };
     state.coordInfo = {
       lat: describeColumn(headers, columns.lat),
       lng: describeColumn(headers, columns.lng),
       coord: describeColumn(headers, columns.coord),
-      latSample: sampleVal(columns.lat),
-      lngSample: sampleVal(columns.lng),
+      latSample: sampleVal(columns.lat, 'lat'),
+      lngSample: sampleVal(columns.lng, 'lng'),
       coordSample: sampleVal(columns.coord),
       detected: state.clients.filter((c) => c.coords).length,
       total: state.clients.length,
