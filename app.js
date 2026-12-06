@@ -150,9 +150,28 @@
   };
 
   // This workbook keeps the unit price in column N (index 13).
-  // "Precio actual de diciembre" updates that same cell. It must not
-  // create another column at the end of the sheet.
+  // "Precio actual de diciembre" is stored in column W (index 22).
+  // They are separate fields and must not create extra columns at the end.
   const UNIT_PRICE_INDEX = 13;
+  const CURRENT_PRICE_INDEX = 22; // W
+
+  function assertCurrentPriceColumn(headers) {
+    const header = String(headers[CURRENT_PRICE_INDEX] ?? '').trim();
+    if (!header) return;
+    const n = normalize(header).replace(/\s+/g, ' ').trim();
+    const allowed = new Set([
+      'precio actual diciembre',
+      'precio actual de diciembre',
+      'precio actual dic',
+      'precio diciembre',
+      'precio dic',
+      'current price',
+      'currentprice'
+    ]);
+    if (!allowed.has(n)) {
+      throw new Error(`La columna W (índice 23) ya tiene el encabezado "${header}" y no parece ser "Precio actual diciembre". No se sobrescribió para proteger la hoja.`);
+    }
+  }
 
   // The real layout of this sheet is:
   //   P = LONGITUD (index 15) and Q = LATITUD (index 16).
@@ -242,8 +261,11 @@
         if (columns.lng < 0) columns.lng = content.lng;
       }
     }
-    // P.U. is always column N, even if another header also matches "precio unitario".
+    // Fixed columns for this workbook layout.
+    // N = P.U. (unit price). W = Precio actual diciembre (current december price).
     columns.unitPrice = UNIT_PRICE_INDEX;
+    assertCurrentPriceColumn(headers);
+    columns.currentPrice = CURRENT_PRICE_INDEX;
     return columns;
   }
 
@@ -282,9 +304,8 @@
     return number === null ? '' : number;
   }
 
-  // December's price replaces the P.U. in column N when the user entered one.
-  function unitPriceForSheet(unitPrice, currentPrice) {
-    if (currentPrice !== '' && currentPrice !== null && currentPrice !== undefined) return sheetNumber(currentPrice);
+  // P.U. (columna N) es independiente del precio actual de diciembre (columna W).
+  function unitPriceForSheet(unitPrice) {
     return sheetNumber(unitPrice);
   }
 
@@ -667,8 +688,9 @@
       if (headerIndex < 0) throw new Error('No se encontró la fila de encabezados.');
       const headerRow = values[headerIndex] || [];
       const width = values.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), headerRow.length);
-      const headers = Array.from({ length: Math.max(width, UNIT_PRICE_INDEX + 1) }, (_, index) => String(headerRow[index] ?? '').trim());
-      const reserved = new Set([UNIT_PRICE_INDEX, 15, 16]);
+      const headers = Array.from({ length: Math.max(width, UNIT_PRICE_INDEX + 1, CURRENT_PRICE_INDEX + 1) }, (_, index) => String(headerRow[index] ?? '').trim());
+      assertCurrentPriceColumn(headers);
+      const reserved = new Set([UNIT_PRICE_INDEX, CURRENT_PRICE_INDEX, 15, 16]); // N, W, P, Q
       const fields = [['Visitado', (client) => client.visited ? 'Sí' : 'No'], ['Recuperado', (client) => client.recovered ? 'Sí' : 'No'], ['Prioridad manual', (client) => client.priorityPinned ? 'Sí' : 'No'], ['Pendientes', (client) => client.pending ?? ''], ['Cantidad a vender diciembre', (client) => client.saleQuantity ?? '']];
       const updates = [];
       fields.forEach(([title, getValue]) => {
@@ -682,18 +704,18 @@
         updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(column)}${headerIndex + 1}`), values: [[title]] });
         state.clients.forEach((client) => { if (client.sheetRow) updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(column)}${client.sheetRow}`), values: [[getValue(client)]] }); });
       });
-      // Precio de diciembre → columna N, solo si el usuario lo cambió en esta sesión.
-      let priceChanged = false;
+      // Precio actual de diciembre → columna W (separado del P.U. en N).
+      if (!headers[CURRENT_PRICE_INDEX]) {
+        headers[CURRENT_PRICE_INDEX] = 'Precio actual diciembre';
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(CURRENT_PRICE_INDEX)}${headerIndex + 1}`), values: [['Precio actual diciembre']] });
+      }
       const priced = state.clients.filter((client) => client.sheetRow && client.currentPriceDirty);
       priced.forEach((client) => {
         const number = sheetNumber(client.currentPrice);
-        if (number === '') return;
-        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(UNIT_PRICE_INDEX)}${client.sheetRow}`), values: [[number]] });
-        if (client.unitPrice !== number) { client.unitPrice = number; priceChanged = true; }
+        updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(CURRENT_PRICE_INDEX)}${client.sheetRow}`), values: [[number]] });
       });
       await sheetRequest('values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }) });
       priced.forEach((client) => { client.currentPriceDirty = false; });
-      if (priceChanged) render();
       toast('Seguimiento guardado en Google Sheets');
     } catch (error) { showGoogleError(error, 'No se guardó en la hoja', false); }
   }
@@ -778,11 +800,21 @@
     const updates = [];
     const ensureColumn = (key, aliases) => {
       if (key === 'unitPrice') { columns.unitPrice = UNIT_PRICE_INDEX; return UNIT_PRICE_INDEX; }
+      if (key === 'currentPrice') {
+        assertCurrentPriceColumn(headers);
+        columns.currentPrice = CURRENT_PRICE_INDEX;
+        if (!String(headers[CURRENT_PRICE_INDEX] ?? '').trim()) {
+          while (headers.length <= CURRENT_PRICE_INDEX) headers.push('');
+          headers[CURRENT_PRICE_INDEX] = preferred.currentPrice;
+          updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(CURRENT_PRICE_INDEX)}${headerIndex + 1}`), values: [[preferred.currentPrice]] });
+        }
+        return CURRENT_PRICE_INDEX;
+      }
       let index = columns[key];
       if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
       if (index < 0) {
         index = headers.length;
-        while (index === UNIT_PRICE_INDEX || index === 15 || index === 16) index += 1;
+        while (index === UNIT_PRICE_INDEX || index === CURRENT_PRICE_INDEX || index === 15 || index === 16) index += 1;
         while (headers.length < index) headers.push('');
         headers.push(preferred[key]);
         updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] });
@@ -810,6 +842,7 @@
     ensureColumn('priorityPinned', ['prioridad manual']);
     ensureColumn('pending', ['pendientes']);
     ensureColumn('saleQuantity', ['cantidad a vender diciembre']);
+    ensureColumn('currentPrice', ['precio actual diciembre', 'precio actual de diciembre']);
     if (read('lat') !== '' || read('lng') !== '') { ensureColumn('lat', ['latitud', 'lat']); ensureColumn('lng', ['longitud', 'lng', 'lon']); }
 
     const newClient = {
@@ -834,11 +867,10 @@
       saleQuantity: parseOptional('saleQuantity'),
       currentPrice: parseOptional('currentPrice')
     };
-    newClient.unitPrice = unitPriceForSheet(newClient.unitPrice, newClient.currentPrice);
+    newClient.unitPrice = unitPriceForSheet(newClient.unitPrice);
 
-    const row = Array(Math.max(headers.length, UNIT_PRICE_INDEX + 1)).fill('');
+    const row = Array(Math.max(headers.length, UNIT_PRICE_INDEX + 1, CURRENT_PRICE_INDEX + 1)).fill('');
     Object.keys(preferred).forEach((key) => {
-      if (key === 'currentPrice') return;
       const index = columns[key];
       if (index >= 0 && index < row.length) row[index] = clientRowValue(newClient, key);
     });
@@ -917,11 +949,21 @@
     if (rowName && normalize(rowName) !== normalize(client.name)) throw new Error('La fila de este cliente cambió en la hoja. Vuelve a cargarla antes de editar.');
     const ensureColumn = (key, aliases) => {
       if (key === 'unitPrice') { columns.unitPrice = UNIT_PRICE_INDEX; return UNIT_PRICE_INDEX; }
+      if (key === 'currentPrice') {
+        assertCurrentPriceColumn(headers);
+        columns.currentPrice = CURRENT_PRICE_INDEX;
+        if (!String(headers[CURRENT_PRICE_INDEX] ?? '').trim()) {
+          while (headers.length <= CURRENT_PRICE_INDEX) headers.push('');
+          headers[CURRENT_PRICE_INDEX] = preferred.currentPrice;
+          updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(CURRENT_PRICE_INDEX)}${headerIndex + 1}`), values: [[preferred.currentPrice]] });
+        }
+        return CURRENT_PRICE_INDEX;
+      }
       let index = columns[key];
       if (index === undefined || index < 0) index = resolveColumn(headers, preferred[key], aliases || [preferred[key]]);
       if (index < 0) {
         index = headers.length;
-        while (index === UNIT_PRICE_INDEX || index === 15 || index === 16) index += 1;
+        while (index === UNIT_PRICE_INDEX || index === CURRENT_PRICE_INDEX || index === 15 || index === 16) index += 1;
         while (headers.length < index) headers.push('');
         headers.push(preferred[key]);
         updates.push({ range: sheetRange(state.sheetTitle, `${sheetColumn(index)}${headerIndex + 1}`), values: [[preferred[key]]] });
@@ -952,11 +994,9 @@
       saleQuantity: read('saleQuantity'),
       currentPrice: read('currentPrice')
     };
-    const loadedPrice = client.currentPrice ?? '';
-    const priceChanged = String(cellValues.currentPrice) !== String(loadedPrice === null ? '' : loadedPrice);
-    cellValues.unitPrice = priceChanged ? unitPriceForSheet(cellValues.unitPrice, cellValues.currentPrice) : sheetNumber(cellValues.unitPrice);
+    // P.U. always goes to N. Precio actual diciembre always goes to W.
+    cellValues.unitPrice = unitPriceForSheet(cellValues.unitPrice);
     Object.keys(preferred).forEach((key) => {
-      if (key === 'currentPrice') return;
       const index = ensureColumn(key, [preferred[key]]);
       const nextValue = cellValues[key] ?? '';
       const currentValue = currentRow[index] ?? '';
@@ -1024,7 +1064,7 @@
           <div class="field"><label for="editOct">Octubre</label><input id="editOct" name="oct" inputmode="decimal" value="${escapeHTML(formValue(client.oct))}"></div>
           <div class="field"><label for="editNov">Noviembre</label><input id="editNov" name="nov" inputmode="decimal" value="${escapeHTML(formValue(client.nov))}"></div>
           <div class="field"><label for="editSaleQty">Cantidad a vender dic.</label><input id="editSaleQty" name="saleQuantity" type="number" min="0" step="any" value="${escapeHTML(client.saleQuantity ?? '')}"></div>
-          <div class="field"><label for="editCurrentPrice">Precio actual dic.</label><input id="editCurrentPrice" name="currentPrice" type="number" min="0" step="any" value="${escapeHTML(client.currentPrice ?? '')}"></div>
+          <div class="field"><label for="editCurrentPrice">Precio actual dic. (col. W)</label><input id="editCurrentPrice" name="currentPrice" type="number" min="0" step="any" value="${escapeHTML(client.currentPrice ?? '')}"></div>
           <div class="field"><label for="editLat">Latitud</label><input id="editLat" name="lat" type="number" step="any" value="${escapeHTML(client.coords?.lat ?? '')}"></div>
           <div class="field"><label for="editLng">Longitud</label><input id="editLng" name="lng" type="number" step="any" value="${escapeHTML(client.coords?.lng ?? '')}"></div>
         </div>
@@ -1082,7 +1122,7 @@
           <div class="field"><label for="addOct">Octubre</label><input id="addOct" name="oct" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addNov">Noviembre</label><input id="addNov" name="nov" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addSaleQty">Cantidad a vender dic.</label><input id="addSaleQty" name="saleQuantity" type="number" min="0" step="any" placeholder="0"></div>
-          <div class="field"><label for="addCurrentPrice">Precio actual dic.</label><input id="addCurrentPrice" name="currentPrice" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addCurrentPrice">Precio actual dic. (col. W)</label><input id="addCurrentPrice" name="currentPrice" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addLat">Latitud (opcional)</label><input id="addLat" name="lat" type="number" step="any" placeholder="19.4326"></div>
           <div class="field"><label for="addLng">Longitud (opcional)</label><input id="addLng" name="lng" type="number" step="any" placeholder="-99.1332"></div>
         </div>
@@ -1141,7 +1181,7 @@
     const columns = table && table.columns ? table.columns : detectColumns(headers, rows);
     const recoveryAliases = { visited: ['Visitado'], recovered: ['Recuperado'], priorityPinned: ['Prioridad manual'], pending: ['Pendientes'], saleQuantity: ['Cantidad a vender diciembre'] };
     Object.entries(recoveryAliases).forEach(([key, aliases]) => { columns[key] = findHeader(headers, aliases); });
-    columns.currentPrice = UNIT_PRICE_INDEX;
+    // currentPrice ya queda fijado a W por detectColumns().
     if (columns.name < 0) columns.name = 0;
     state.clients = rows.map((row, index) => makeClient(row, columns, index)).filter((client) => client.name && !/^Cliente \d+$/.test(client.name));
     state.source = source;
@@ -1235,7 +1275,7 @@
         <label class="visit-check"><input type="checkbox" data-priority="${escapeHTML(client.id)}" ${client.priorityPinned ? 'checked' : ''}> Mantener en prioridad</label>
         <label class="pending-field">Pendientes<textarea data-pending="${escapeHTML(client.id)}" rows="2" placeholder="Anota qué falta o cuándo volver">${escapeHTML(client.pending ?? '')}</textarea></label>
         <label>Cantidad a vender en diciembre<input type="number" min="0" step="any" data-sale-quantity="${escapeHTML(client.id)}" value="${escapeHTML(client.saleQuantity ?? '')}" placeholder="Cantidad"></label>
-        <label>Precio actual de diciembre<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
+        <label>Precio actual de diciembre (W)<input type="number" min="0" step="any" data-current-price="${escapeHTML(client.id)}" value="${escapeHTML(client.currentPrice ?? '')}" placeholder="Precio"></label>
       </div>
       <div class="card-actions"><a class="btn primary ${mapHref ? '' : 'disabled'}" ${mapHref ? `href="${mapHref}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true" tabindex="-1"'}>${MAP_ICON}<span>${mapLabel}</span></a><button class="btn edit" type="button" data-edit="${escapeHTML(client.id)}">${EDIT_ICON}<span>Editar</span></button><button class="btn copy" type="button" data-copy="${escapeHTML(mapHref)}" ${mapHref ? '' : 'disabled'} aria-label="Copiar enlace de Google Maps" title="Copiar enlace">${COPY_ICON}</button></div>
     </article>`;
@@ -1395,9 +1435,7 @@
       if (input.dataset.saleQuantity) client.saleQuantity = input.value === '' ? '' : parseNumber(input.value);
       if (input.dataset.currentPrice) {
         client.currentPrice = input.value === '' ? '' : parseNumber(input.value);
-        client.currentPriceDirty = true;
-        const number = sheetNumber(client.currentPrice);
-        if (number !== '') client.unitPrice = number;
+        client.currentPriceDirty = true; // se guarda en columna W (no toca P.U./N)
       }
       saveRecovery();
       if (input.type === 'checkbox' || input.dataset.currentPrice) render();
