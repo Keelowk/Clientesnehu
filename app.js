@@ -353,6 +353,15 @@
     return number !== null ? number : hasPurchase(value);
   }
 
+  // Convierte un monto del mes en paquetes por unidad:
+  // ≥ 270 → monto / 13.50 ; < 270 → monto / 15.
+  function monthPackages(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = parseNumber(value);
+    if (number === null) return null; // "sí/no" u otro texto: no hay monto que dividir
+    return number >= 270 ? number / 13.5 : number / 15;
+  }
+
   function displayMonth(value) {
     if (value === null || value === undefined) return '—';
     return typeof value === 'boolean' ? (value ? 'Sí' : 'No') : displayValue(value);
@@ -465,6 +474,9 @@
     const sep = columns.sep >= 0 ? monthValue(row[columns.sep]) : null;
     const oct = columns.oct >= 0 ? monthValue(row[columns.oct]) : null;
     const nov = columns.nov >= 0 ? monthValue(row[columns.nov]) : null;
+    const sepPackages = columns.sep >= 0 ? monthPackages(row[columns.sep]) : null;
+    const octPackages = columns.oct >= 0 ? monthPackages(row[columns.oct]) : null;
+    const novPackages = columns.nov >= 0 ? monthPackages(row[columns.nov]) : null;
     const unitPrice = columns.unitPrice >= 0 ? parseNumber(row[columns.unitPrice]) : null;
     return {
       id: `${index}-${name}`,
@@ -481,6 +493,9 @@
       sep,
       oct,
       nov,
+      sepPackages,
+      octPackages,
+      novPackages,
       central: isCentral(zone),
       coords: coordinates(row, columns),
       mapsUrl: findMapsUrl(row),
@@ -515,6 +530,17 @@
   }
 
   function displayValue(value) { return value === null || value === undefined ? '—' : Number(value).toLocaleString('es'); }
+
+  function displayPackages(value) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+    return Number(Number(value).toFixed(2)).toLocaleString('es');
+  }
+
+  function displayMonthOrPackages(client, key) {
+    const packages = client[`${key}Packages`];
+    if (packages !== null && packages !== undefined) return displayPackages(packages);
+    return displayMonth(client[key]);
+  }
 
   function saveRecovery() {
     if (!state.source || state.demo) return;
@@ -1060,9 +1086,9 @@
         <div class="form-grid">
           <div class="field"><label for="editPackages">Paquetes</label><input id="editPackages" name="packages" type="number" min="0" step="any" value="${escapeHTML(client.packages ?? '')}"></div>
           <div class="field"><label for="editUnitPrice">P.U.</label><input id="editUnitPrice" name="unitPrice" type="number" min="0" step="any" value="${escapeHTML(client.unitPrice ?? '')}"></div>
-          <div class="field"><label for="editSep">Septiembre</label><input id="editSep" name="sep" inputmode="decimal" value="${escapeHTML(formValue(client.sep))}"></div>
-          <div class="field"><label for="editOct">Octubre</label><input id="editOct" name="oct" inputmode="decimal" value="${escapeHTML(formValue(client.oct))}"></div>
-          <div class="field"><label for="editNov">Noviembre</label><input id="editNov" name="nov" inputmode="decimal" value="${escapeHTML(formValue(client.nov))}"></div>
+          <div class="field"><label for="editSep">Monto de septiembre</label><input id="editSep" name="sep" inputmode="decimal" value="${escapeHTML(formValue(client.sep))}"></div>
+          <div class="field"><label for="editOct">Monto de octubre</label><input id="editOct" name="oct" inputmode="decimal" value="${escapeHTML(formValue(client.oct))}"></div>
+          <div class="field"><label for="editNov">Monto de noviembre</label><input id="editNov" name="nov" inputmode="decimal" value="${escapeHTML(formValue(client.nov))}"></div>
           <div class="field"><label for="editSaleQty">Cantidad a vender dic.</label><input id="editSaleQty" name="saleQuantity" type="number" min="0" step="any" value="${escapeHTML(client.saleQuantity ?? '')}"></div>
           <div class="field"><label for="editCurrentPrice">Precio actual dic. (col. W)</label><input id="editCurrentPrice" name="currentPrice" type="number" min="0" step="any" value="${escapeHTML(client.currentPrice ?? '')}"></div>
           <div class="field"><label for="editLat">Latitud</label><input id="editLat" name="lat" type="number" step="any" value="${escapeHTML(client.coords?.lat ?? '')}"></div>
@@ -1118,9 +1144,9 @@
         <div class="form-grid">
           <div class="field"><label for="addPackages">Paquetes</label><input id="addPackages" name="packages" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addUnitPrice">P.U.</label><input id="addUnitPrice" name="unitPrice" type="number" min="0" step="any" placeholder="0"></div>
-          <div class="field"><label for="addSep">Septiembre</label><input id="addSep" name="sep" type="number" min="0" step="any" placeholder="0"></div>
-          <div class="field"><label for="addOct">Octubre</label><input id="addOct" name="oct" type="number" min="0" step="any" placeholder="0"></div>
-          <div class="field"><label for="addNov">Noviembre</label><input id="addNov" name="nov" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addSep">Monto de septiembre</label><input id="addSep" name="sep" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addOct">Monto de octubre</label><input id="addOct" name="oct" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addNov">Monto de noviembre</label><input id="addNov" name="nov" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addSaleQty">Cantidad a vender dic.</label><input id="addSaleQty" name="saleQuantity" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addCurrentPrice">Precio actual dic. (col. W)</label><input id="addCurrentPrice" name="currentPrice" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addLat">Latitud (opcional)</label><input id="addLat" name="lat" type="number" step="any" placeholder="19.4326"></div>
@@ -1268,7 +1294,7 @@
     return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''} ${client.december ? 'is-december' : ''}" data-search="${escapeHTML(searchable)}">
       <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML([client.zone, client.locality].filter(Boolean).join(' · ') || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
       <div class="tags">${tags.join('')}</div>
-      <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonth(client.sep)}</strong></div><div><span>Octubre</span><strong>${displayMonth(client.oct)}</strong></div><div><span>Noviembre</span><strong>${displayMonth(client.nov)}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
+      <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonthOrPackages(client, 'sep')}</strong></div><div><span>Octubre</span><strong>${displayMonthOrPackages(client, 'oct')}</strong></div><div><span>Noviembre</span><strong>${displayMonthOrPackages(client, 'nov')}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
       <div class="recovery-panel">
         <label class="visit-check"><input type="checkbox" data-visited="${escapeHTML(client.id)}" ${client.visited ? 'checked' : ''}> Visitado</label>
         <label class="recovered-check"><input type="checkbox" data-recovered="${escapeHTML(client.id)}" ${client.recovered ? 'checked' : ''}> Recuperado</label>
