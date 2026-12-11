@@ -362,6 +362,17 @@
     return number >= 270 ? number / 13.5 : number / 15;
   }
 
+  // P.U. automático según el último mes con monto (noviembre → octubre → septiembre):
+  // monto ≥ 270 → 13.50 ; monto < 270 → 15 ; sin monto en ningún mes → conserva el P.U. de N.
+  function computedUnitPrice(client) {
+    for (const value of [client.nov, client.oct, client.sep]) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        return value >= 270 ? 13.5 : 15;
+      }
+    }
+    return client.unitPrice;
+  }
+
   function displayMonth(value) {
     if (value === null || value === undefined) return '—';
     return typeof value === 'boolean' ? (value ? 'Sí' : 'No') : displayValue(value);
@@ -1085,7 +1096,7 @@
         </div>
         <div class="form-grid">
           <div class="field"><label for="editPackages">Paquetes</label><input id="editPackages" name="packages" type="number" min="0" step="any" value="${escapeHTML(client.packages ?? '')}"></div>
-          <div class="field"><label for="editUnitPrice">P.U.</label><input id="editUnitPrice" name="unitPrice" type="number" min="0" step="any" value="${escapeHTML(client.unitPrice ?? '')}"></div>
+          <div class="field"><label for="editUnitPrice">P.U. manual (si no hay montos)</label><input id="editUnitPrice" name="unitPrice" type="number" min="0" step="any" value="${escapeHTML(client.unitPrice ?? '')}"></div>
           <div class="field"><label for="editSep">Monto de septiembre</label><input id="editSep" name="sep" inputmode="decimal" value="${escapeHTML(formValue(client.sep))}"></div>
           <div class="field"><label for="editOct">Monto de octubre</label><input id="editOct" name="oct" inputmode="decimal" value="${escapeHTML(formValue(client.oct))}"></div>
           <div class="field"><label for="editNov">Monto de noviembre</label><input id="editNov" name="nov" inputmode="decimal" value="${escapeHTML(formValue(client.nov))}"></div>
@@ -1100,7 +1111,7 @@
           <label class="recovered-check"><input type="checkbox" name="recovered" ${client.recovered ? 'checked' : ''}> Recuperado</label>
           <label class="visit-check"><input type="checkbox" name="priorityPinned" ${client.priorityPinned ? 'checked' : ''}> Mantener en prioridad</label>
         </div>
-        <p class="sheet-note">Se actualizará la fila ${client.sheetRow} de la hoja. El P.U. y el precio de diciembre se guardan en la columna N. Si falta otra columna, la app la crea al final.</p>
+        <p class="sheet-note">Se actualizará la fila ${client.sheetRow} de la hoja. El P.U. que se muestra se calcula solo del último mes con monto (≥270 → 13.50, <270 → 15); el campo de arriba solo se usa cuando no hay montos. El precio de diciembre se guarda en la columna W. Si falta otra columna, la app la crea al final.</p>
         <div class="sheet-actions"><button class="btn-lg primary" id="editClientSubmit" type="submit">Guardar cambios</button><button class="btn-lg ghost" id="editClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#editClientCancel').addEventListener('click', closeSheet);
@@ -1143,7 +1154,7 @@
         </div>
         <div class="form-grid">
           <div class="field"><label for="addPackages">Paquetes</label><input id="addPackages" name="packages" type="number" min="0" step="any" placeholder="0"></div>
-          <div class="field"><label for="addUnitPrice">P.U.</label><input id="addUnitPrice" name="unitPrice" type="number" min="0" step="any" placeholder="0"></div>
+          <div class="field"><label for="addUnitPrice">P.U. manual (si no hay montos)</label><input id="addUnitPrice" name="unitPrice" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addSep">Monto de septiembre</label><input id="addSep" name="sep" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addOct">Monto de octubre</label><input id="addOct" name="oct" type="number" min="0" step="any" placeholder="0"></div>
           <div class="field"><label for="addNov">Monto de noviembre</label><input id="addNov" name="nov" type="number" min="0" step="any" placeholder="0"></div>
@@ -1159,7 +1170,7 @@
           <label class="recovered-check"><input type="checkbox" name="recovered"> Recuperado</label>
           <label class="visit-check"><input type="checkbox" name="priorityPinned"> Mantener en prioridad</label>
         </div>
-        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. El P.U. y el precio de diciembre se guardan en la columna N. Si falta otra columna (por ejemplo, Estado), la app la crea al final.</p>
+        <p class="sheet-note">La fila se guardará en la hoja con los encabezados que ya existen. El P.U. que se muestra se calcula solo del último mes con monto (≥270 → 13.50, <270 → 15); el campo de arriba solo se usa cuando no hay montos. El precio de diciembre se guarda en la columna W. Si falta otra columna (por ejemplo, Estado), la app la crea al final.</p>
         <div class="sheet-actions"><button class="btn-lg primary" id="addClientSubmit" type="submit">Guardar cliente en la hoja</button><button class="btn-lg ghost" id="addClientCancel" type="button">Cancelar</button></div>
       </form>`);
     $('#addClientCancel').addEventListener('click', closeSheet);
@@ -1275,6 +1286,8 @@
 
   function clientCard(client) {
     const initials = client.name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+    const unitPrice = computedUnitPrice(client);
+    const unitPriceNote = unitPrice === client.unitPrice ? '' : ' (automático)';
     const tags = [];
     if (client.central) tags.push('<span class="tag blue">Zona céntrica</span>');
     else if (client.zone) tags.push(`<span class="tag gray">${escapeHTML(client.zone)}</span>`);
@@ -1294,7 +1307,7 @@
     return `<article class="client-card ${client.priority ? 'is-priority' : ''} ${client.nov ? 'is-nov' : ''} ${client.december ? 'is-december' : ''}" data-search="${escapeHTML(searchable)}">
       <div class="card-head"><div class="avatar" aria-hidden="true">${escapeHTML(initials || '?')}</div><div class="card-title"><h3>${escapeHTML(client.name)}</h3><p>${escapeHTML([client.zone, client.locality].filter(Boolean).join(' · ') || 'Zona no indicada')}</p></div><div class="pkg"><strong>${displayValue(client.packages)}</strong><span>paquetes</span></div></div>
       <div class="tags">${tags.join('')}</div>
-      <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonthOrPackages(client, 'sep')}</strong></div><div><span>Octubre</span><strong>${displayMonthOrPackages(client, 'oct')}</strong></div><div><span>Noviembre</span><strong>${displayMonthOrPackages(client, 'nov')}</strong></div><div><span>P.U.</span><strong>${displayValue(client.unitPrice)}</strong></div></div>
+      <div class="monthly-values"><div><span>Septiembre</span><strong>${displayMonthOrPackages(client, 'sep')}</strong></div><div><span>Octubre</span><strong>${displayMonthOrPackages(client, 'oct')}</strong></div><div><span>Noviembre</span><strong>${displayMonthOrPackages(client, 'nov')}</strong></div><div><span>P.U.${unitPriceNote}</span><strong>${displayValue(unitPrice)}</strong></div></div>
       <div class="recovery-panel">
         <label class="visit-check"><input type="checkbox" data-visited="${escapeHTML(client.id)}" ${client.visited ? 'checked' : ''}> Visitado</label>
         <label class="recovered-check"><input type="checkbox" data-recovered="${escapeHTML(client.id)}" ${client.recovered ? 'checked' : ''}> Recuperado</label>
